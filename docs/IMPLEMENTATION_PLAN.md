@@ -276,19 +276,26 @@ Run: `pnpm check`
 packages/core   tsc --noEmit          OK
                 node --test           30/30 pass
 packages/db     tsc --noEmit          OK
+                drizzle-kit generate  OK — 24 tables
 apps/api        tsc --noEmit          OK
 apps/web        tsc --noEmit          OK
                 next build            OK — 5 routes, Next.js 16.2.12
 ```
+
+CI additionally applies the schema to a real PostgreSQL 17 + pgvector service
+on every push, which is what proves the HNSW index and its operator class are
+valid rather than merely well-typed. Both jobs green on the initial commit.
 
 The core suite brute-forces the split invariant across all totals from −50 to
 +50 for 1–7 participants, and asserts end-to-end that a four-expense trip with
 mixed split methods settles to exactly zero after applying the generated
 transfers.
 
-Not yet verified: no integration test hits a live database. That is the first
-gap to close in phase 2 — `docker compose up` plus a seeded database and a
-supertest-style pass over the API.
+**Not yet verified:** no test exercises the HTTP layer against a live database,
+so `requireMembership`, the transactional writes, and idempotent replay are
+reviewed but not proven. Closing that is the first task of phase 2 — a seeded
+database plus a request-level pass over the API. Treat the authorization gates
+as unproven until it exists.
 
 ---
 
