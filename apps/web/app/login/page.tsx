@@ -37,14 +37,14 @@ export default function LoginPage() {
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center px-6 py-16">
-      <Link href="/" className="eyebrow hover:text-[--color-muted] transition-colors">
+      <Link href="/" className="eyebrow hover:text-(--color-muted) transition-colors">
         ← SplitBills
       </Link>
 
       <h1 className="mt-8 text-2xl font-medium tracking-tight">
         {mode === "signin" ? "Welcome back" : "Create your account"}
       </h1>
-      <p className="text-[--color-muted] mt-2 text-sm">
+      <p className="text-(--color-muted) mt-2 text-sm">
         {mode === "signin"
           ? "Sign in to see what you're owed."
           : "Start tracking shared expenses in about a minute."}
@@ -89,7 +89,7 @@ export default function LoginPage() {
         {error && (
           <p
             role="alert"
-            className="border-[--color-debit-dim] bg-[--color-debit-dim] text-[--color-debit] rounded-[--radius] border px-3 py-2 text-sm"
+            className="border-(--color-debit-dim) bg-(--color-debit-dim) text-(--color-debit) rounded-(--radius) border px-3 py-2 text-sm"
           >
             {error}
           </p>
@@ -98,7 +98,7 @@ export default function LoginPage() {
         <button
           type="submit"
           disabled={busy}
-          className="bg-[--color-brass] w-full rounded-[--radius] py-2.5 text-sm font-medium text-[#0b0e0d] transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="bg-(--color-brass) w-full rounded-(--radius) py-2.5 text-sm font-medium text-[#0b0e0d] transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           {busy ? "Working…" : mode === "signin" ? "Sign in" : "Create account"}
         </button>
@@ -109,7 +109,7 @@ export default function LoginPage() {
           setMode(mode === "signin" ? "signup" : "signin");
           setError(null);
         }}
-        className="text-[--color-muted] hover:text-[--color-text] mt-6 text-sm transition-colors"
+        className="text-(--color-muted) hover:text-(--color-text) mt-6 text-sm transition-colors"
       >
         {mode === "signin" ? "Need an account? Create one" : "Already have an account? Sign in"}
       </button>
@@ -118,7 +118,7 @@ export default function LoginPage() {
 }
 
 const inputClass =
-  "w-full rounded-[--radius] border border-[--color-line] bg-[--color-surface] px-3 py-2 text-sm outline-none transition-colors focus:border-[--color-line-bright]";
+  "w-full rounded-(--radius) border border-(--color-line) bg-(--color-surface) px-3 py-2 text-sm outline-none transition-colors focus:border-(--color-line-bright)";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (

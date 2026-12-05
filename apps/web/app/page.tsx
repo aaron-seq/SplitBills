@@ -16,10 +16,10 @@ export default function LandingPage() {
       <h1 className="mt-6 text-4xl leading-[1.05] font-medium tracking-tight md:text-6xl">
         Shared expenses,
         <br />
-        <span className="text-[--color-brass]">settled in one payment.</span>
+        <span className="text-(--color-brass)">settled in one payment.</span>
       </h1>
 
-      <p className="text-[--color-muted] mt-6 max-w-lg text-lg leading-relaxed">
+      <p className="text-(--color-muted) mt-6 max-w-lg text-lg leading-relaxed">
         SplitBills tracks who paid for what, then works out the smallest set of
         payments that squares everyone up. Amounts are exact to the cent, in any
         currency.
@@ -28,7 +28,7 @@ export default function LandingPage() {
       {/* The signature moment: a real ledger, mid-simplification. */}
       <section
         aria-label="Example: three debts becoming one payment"
-        className="border-[--color-line] bg-[--color-surface] mt-14 rounded-[--radius-lg] border p-6 md:p-8"
+        className="border-(--color-line) bg-(--color-surface) mt-14 rounded-(--radius-lg) border p-6 md:p-8"
       >
         <p className="eyebrow">Before · Goa trip</p>
         <div className="mt-3">
@@ -38,23 +38,23 @@ export default function LandingPage() {
             ["Alex owes Priya", "40.00"],
           ].map(([label, amount]) => (
             <div key={label} className="ledger-row">
-              <span className="text-[--color-muted] text-sm">{label}</span>
+              <span className="text-(--color-muted) text-sm">{label}</span>
               <span className="ledger-leader" aria-hidden="true" />
-              <span className="tabular text-[--color-debit] text-sm">INR {amount}</span>
+              <span className="tabular text-(--color-debit) text-sm">INR {amount}</span>
             </div>
           ))}
         </div>
 
-        <div className="border-[--color-line] mt-6 border-t pt-6">
+        <div className="border-(--color-line) mt-6 border-t pt-6">
           <p className="eyebrow">After</p>
           <div className="mt-3">
             <div className="ledger-row">
               <span className="text-sm">Aaron pays Priya</span>
               <span className="ledger-leader" aria-hidden="true" />
-              <span className="tabular text-[--color-credit]">INR 40.00</span>
+              <span className="tabular text-(--color-credit)">INR 40.00</span>
             </div>
           </div>
-          <p className="text-[--color-faint] mt-4 text-sm">
+          <p className="text-(--color-faint) mt-4 text-sm">
             Three payments become one. Nobody&rsquo;s net balance changes by a cent.
           </p>
         </div>
@@ -63,13 +63,13 @@ export default function LandingPage() {
       <div className="mt-10 flex flex-wrap items-center gap-4">
         <Link
           href="/login"
-          className="bg-[--color-brass] rounded-[--radius] px-5 py-2.5 text-sm font-medium text-[#0b0e0d] transition-opacity hover:opacity-90"
+          className="bg-(--color-brass) rounded-(--radius) px-5 py-2.5 text-sm font-medium text-[#0b0e0d] transition-opacity hover:opacity-90"
         >
           Start splitting
         </Link>
         <a
           href="https://github.com/aaron-seq/SplitBills"
-          className="text-[--color-muted] hover:text-[--color-text] text-sm transition-colors"
+          className="text-(--color-muted) hover:text-(--color-text) text-sm transition-colors"
         >
           Read the source
         </a>
