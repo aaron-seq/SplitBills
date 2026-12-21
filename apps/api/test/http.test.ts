@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 
-import { db, eq, expenses, groupMembers, pool } from "@splitbills/db";
+import { and, categories, db, eq, expenses, groupMembers, pool, settlements } from "@splitbills/db";
 
 import { createApp } from "../src/app.ts";
 
@@ -66,6 +66,7 @@ async function addSeat(groupId: string, userId: string, role: "VIEWER" | "MEMBER
 let owner: { cookie: string; userId: string };
 let viewer: { cookie: string; userId: string };
 let member: { cookie: string; userId: string };
+let admin: { cookie: string; userId: string };
 let outsider: { cookie: string; userId: string };
 let groupA: string;
 let groupB: string;
@@ -88,6 +89,7 @@ before(async () => {
   owner = await signUp("owner");
   viewer = await signUp("viewer");
   member = await signUp("member");
+  admin = await signUp("admin");
   outsider = await signUp("outsider");
 
   const a = await call("POST", "/api/groups", owner.cookie, {
@@ -109,7 +111,18 @@ before(async () => {
 
   await addSeat(groupA, viewer.userId, "VIEWER");
   await addSeat(groupA, member.userId, "MEMBER");
+  await addSeat(groupA, admin.userId, "ADMIN");
 });
+
+async function recordSettlement(cookie: string, groupId: string, extra: object = {}) {
+  return call("POST", `/api/groups/${groupId}/settlements`, cookie, {
+    fromMemberId: placeholderA,
+    toMemberId: ownerSeatA,
+    amount: "12.50",
+    currency: "USD",
+    ...extra,
+  });
+}
 
 after(async () => {
   await pool.end();
@@ -169,6 +182,10 @@ describe("access control matrix", () => {
       displayName: "Sam",
     });
     assert.equal(asMember.status, 403);
+    const asAdmin = await call("POST", `/api/groups/${groupA}/members`, admin.cookie, {
+      displayName: "Kim",
+    });
+    assert.equal(asAdmin.status, 201);
     const asOwner = await call("POST", `/api/groups/${groupA}/members`, owner.cookie, {
       displayName: "Sam",
     });
@@ -230,14 +247,29 @@ describe("input errors are 4xx, not 500", () => {
   });
 
   test("a category from another group is 404", async () => {
-    const res = await createExpense(owner.cookie, groupA, ownerSeatA, { categoryId: randomUUID() });
+    const [foreign] = await db
+      .insert(categories)
+      .values({ name: "Other group's category", groupId: groupB })
+      .returning();
+    const res = await createExpense(owner.cookie, groupA, ownerSeatA, { categoryId: foreign!.id });
     assert.equal(res.status, 404);
+    const unknown = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      categoryId: randomUUID(),
+    });
+    assert.equal(unknown.status, 404);
+  });
+
+  test("a zero settlement and a settlement with oneself are 422", async () => {
+    assert.equal((await recordSettlement(owner.cookie, groupA, { amount: "0.00" })).status, 422);
+    const self = await recordSettlement(owner.cookie, groupA, { fromMemberId: ownerSeatA });
+    assert.equal(self.status, 422);
   });
 
   test("limit and cursor are validated instead of reaching SQL", async () => {
     for (const q of ["limit=abc", "limit=-5", "limit=0", "limit=101", "cursor=garbage"]) {
       const res = await call("GET", `/api/groups/${groupA}/expenses?${q}`, owner.cookie);
-      assert.equal(res.status, 400, q);
+      assert.equal(res.status, 422, q);
+      assert.equal(res.body.error, "Validation failed", q);
     }
     const ok = await call("GET", `/api/groups/${groupA}/expenses?limit=1`, owner.cookie);
     assert.equal(ok.status, 200);
@@ -262,15 +294,20 @@ describe("idempotent create", () => {
     assert.equal(second.body.shares.length, 2);
   });
 
-  test("two concurrent requests with one key create one expense", async () => {
+  test("concurrent requests with one key create one expense", async () => {
     const key = randomUUID();
-    const [a, b] = await Promise.all([
-      createExpense(owner.cookie, groupA, ownerSeatA, { idempotencyKey: key }),
-      createExpense(owner.cookie, groupA, ownerSeatA, { idempotencyKey: key }),
-    ]);
-    assert.equal(a.status, 201);
-    assert.equal(b.status, 201);
-    assert.equal(a.body.expense.id, b.body.expense.id);
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        createExpense(owner.cookie, groupA, ownerSeatA, { idempotencyKey: key }),
+      ),
+    );
+    for (const r of results) assert.equal(r.status, 201);
+    assert.equal(new Set(results.map((r) => r.body.expense.id)).size, 1);
+    const rows = await db
+      .select({ id: expenses.id })
+      .from(expenses)
+      .where(and(eq(expenses.groupId, groupA), eq(expenses.idempotencyKey, key)));
+    assert.equal(rows.length, 1);
   });
 
   test("reusing a key after the expense was deleted is 409", async () => {
@@ -293,6 +330,52 @@ describe("idempotent create", () => {
       idempotencyKey: key,
       amount: "31.00",
       payers: [{ memberId: ownerSeatA, amount: "31.00" }],
+    });
+    assert.equal(different.status, 409);
+  });
+});
+
+describe("settlements", () => {
+  test("a member can record a settlement and it shows in the list", async () => {
+    const res = await recordSettlement(member.cookie, groupA);
+    assert.equal(res.status, 201);
+    assert.equal(res.body.settlement.amount, "12.50");
+    assert.equal(res.body.settlement.currency, "USD");
+    const list = await call("GET", `/api/groups/${groupA}/settlements`, viewer.cookie);
+    assert.ok(list.body.settlements.some((s: any) => s.id === res.body.settlement.id));
+  });
+
+  test("a replay returns the original settlement", async () => {
+    const key = randomUUID();
+    const first = await recordSettlement(owner.cookie, groupA, { idempotencyKey: key });
+    const second = await recordSettlement(owner.cookie, groupA, { idempotencyKey: key });
+    assert.equal(first.status, 201);
+    assert.equal(second.status, 201);
+    assert.equal(second.body.settlement.id, first.body.settlement.id);
+  });
+
+  test("concurrent requests with one key record one settlement", async () => {
+    const key = randomUUID();
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        recordSettlement(owner.cookie, groupA, { idempotencyKey: key }),
+      ),
+    );
+    for (const r of results) assert.equal(r.status, 201);
+    assert.equal(new Set(results.map((r) => r.body.settlement.id)).size, 1);
+    const rows = await db
+      .select({ id: settlements.id })
+      .from(settlements)
+      .where(and(eq(settlements.groupId, groupA), eq(settlements.idempotencyKey, key)));
+    assert.equal(rows.length, 1);
+  });
+
+  test("reusing a key for a different amount is 409", async () => {
+    const key = randomUUID();
+    await recordSettlement(owner.cookie, groupA, { idempotencyKey: key });
+    const different = await recordSettlement(owner.cookie, groupA, {
+      idempotencyKey: key,
+      amount: "13.00",
     });
     assert.equal(different.status, 409);
   });

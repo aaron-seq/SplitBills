@@ -15,7 +15,7 @@ stale, or over-scoped. Corrections first, because they change what gets built.
 
 | Item | Original | Correct | Impact |
 | --- | --- | --- | --- |
-| Next.js | 15 | **16.2.x** (stable since Oct 2025; 16.2.12 verified building here) | Turbopack is default, Node 20+ floor, `cacheLife`/`cacheTag` stable |
+| Next.js | 15 | **16.5.x** (stable since Oct 2025; 16.5.3 verified building here) | Turbopack is default, Node 20+ floor, `cacheLife`/`cacheTag` stable |
 | React | 19 | **19.2** | View Transitions and React Compiler are stable |
 | PostgreSQL | 16 | **17** | pgvector images track it; no reason to start a release behind |
 | Tailwind | v4 "config" | v4 **CSS-first** | `tailwind.config.js` is gone; tokens live in `@theme` |

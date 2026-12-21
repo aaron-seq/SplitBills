@@ -1,13 +1,13 @@
 import { z } from "zod";
 
+/** Secrets that have appeared in this repository and so are public. */
+const KNOWN_PLACEHOLDER_SECRETS = new Set(["replace-me-with-32-bytes-of-random"]);
+
 /**
  * Fail at boot, not at the first request that happens to need a missing key.
  * Optional integrations stay optional: a blank AI_API_KEY disables AI routes
  * rather than crashing a self-hoster who only wants expense splitting.
  */
-/** Secrets that have appeared in this repository and so are public. */
-const KNOWN_PLACEHOLDER_SECRETS = new Set(["replace-me-with-32-bytes-of-random"]);
-
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   API_PORT: z.coerce.number().int().positive().default(3001),
