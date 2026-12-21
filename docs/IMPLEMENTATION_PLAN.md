@@ -92,19 +92,25 @@ Everything below runs. Verification output is in §7.
 ```
 packages/core   Money, splits, balances, debt simplification. Pure, no I/O.
                 30 tests, node --test, no framework, ~1s.
-packages/db     Drizzle schema — 24 tables incl. pgvector embeddings. Typechecks.
+packages/db     Drizzle schema — 27 tables incl. pgvector embeddings. Typechecks.
 apps/api        Hono + Better Auth. Groups, members, expenses, balances,
-                settlements. requireMembership on every group route. Typechecks.
+                settlements. requireMembership on every group route. Typechecks;
+                17 request tests against PostgreSQL (test:http).
 apps/web        Next.js 16 + Tailwind v4. Landing, auth, groups, group detail
                 with balances and settle-up. Builds, 5 routes.
 ```
 
-**The vertical slice:** sign up → create group → add members (real or
-placeholder) → record an expense → see balances → settle up.
+**The vertical slice, through the API:** sign up → create group → add members
+(real or placeholder) → record an expense → see balances → settle up.
 
-All five split methods, multiple payers, multi-currency, idempotency, soft
-deletes, and version snapshots are implemented in the engine and the API. The
-web UI currently exposes equal-split only; the other four use the same endpoint.
+All five split methods, multiple payers, per-currency balances, idempotency and
+soft deletes are implemented in the engine and the API. Version snapshots are
+written on delete only. There is no FX conversion yet: `expenses.exchange_rate`
+exists but nothing writes it. The per-group "simplify debts" switch is stored
+but ignored; balances always return the simplified plan (#6).
+
+The web UI is narrower than the API: equal split only, USD only, and no way to
+add members, so a group created in the UI only ever contains its creator.
 
 ---
 
@@ -114,28 +120,30 @@ web UI currently exposes equal-split only; the other four use the same endpoint.
 graph TB
     WEB["apps/web · Next.js 16<br/>React 19.2 · Tailwind v4"]
     API["apps/api · Hono<br/>Better Auth · Zod"]
-    WORKER["apps/worker · BullMQ<br/>(phase 2)"]
+    WORKER["apps/worker · BullMQ<br/>(planned)"]
     CORE["packages/core<br/>pure domain engine"]
     DB["packages/db · Drizzle"]
     PG[("PostgreSQL 17<br/>+ pgvector")]
-    REDIS[("Redis")]
-    R2[("S3 / R2")]
-    FX["Frankfurter"]
-    AI["AI provider<br/>Gemini · OpenAI · Ollama"]
+    REDIS[("Redis<br/>(planned)")]
+    R2[("S3 / R2<br/>(planned)")]
+    FX["Frankfurter<br/>(planned)"]
+    AI["AI provider<br/>Gemini · OpenAI · Ollama<br/>(planned)"]
 
     WEB -->|"cookie session"| API
     API --> CORE
     API --> DB
-    WORKER --> CORE
-    WORKER --> DB
     DB --> PG
-    API --> REDIS
-    REDIS --> WORKER
-    API --> R2
-    WORKER --> R2
-    WORKER --> FX
-    WORKER --> AI
+    WORKER -.-> CORE
+    WORKER -.-> DB
+    API -.-> REDIS
+    REDIS -.-> WORKER
+    API -.-> R2
+    WORKER -.-> R2
+    WORKER -.-> FX
+    WORKER -.-> AI
 ```
+
+Solid edges exist today. Dotted edges and nodes marked *planned* are not built.
 
 `packages/core` has no I/O, no database, and no framework. That is what makes
 the money invariants testable in a second, and it is the reason the test suite
@@ -160,7 +168,7 @@ POST /api/groups/:id/expenses
 
 ## 4. Data model
 
-24 tables. Full schema in `packages/db/src/schema.ts`.
+27 tables. Full schema in `packages/db/src/schema.ts`.
 
 ```mermaid
 erDiagram
@@ -258,53 +266,64 @@ Enforced today:
 - **`assertMembersInGroup` on every write accepting member ids** — otherwise a
   caller could name a member of a group they cannot read.
 - Server recomputes all splits; client amounts are never trusted.
-- Zod validation at every boundary, `.strict()` on write bodies.
+- Zod validation of request bodies and list query parameters, `.strict()` on
+  the expense and settlement bodies; path ids are checked as UUIDs (404 if not).
 - `secureHeaders`, CORS pinned to `WEB_ORIGIN`, CSRF origin check.
 - Session cookies via Better Auth; no tokens in `localStorage`.
 - Env validated by Zod at boot — the process refuses to start misconfigured.
 - Internal error messages never reach clients; unknown errors log and return 500.
-- Soft deletes; `audit_logs` is append-only.
+- `BETTER_AUTH_SECRET` has no default, and the API refuses the placeholder an
+  earlier `.env.example` shipped.
+- Soft deletes.
 
-Planned: rate limiting (Redis), signed URLs for attachments, encryption at rest
-for receipts, 2FA/passkeys, GDPR export and delete.
+Planned: an append-only `audit_logs` (the table exists; nothing writes it yet),
+rate limiting (Redis), signed URLs for attachments, encryption at rest for
+receipts, 2FA/passkeys, GDPR export and delete.
 
 ---
 
 ## 7. Verification
 
-Run: `pnpm check`
+Last run 2026-12-21. Commands are in the
+[README](../README.md#tests); CI runs the same steps.
 
 ```
-packages/core   tsc --noEmit          OK
-                node --test           30/30 pass
-packages/db     tsc --noEmit          OK
-                drizzle-kit generate  OK — 24 tables
-apps/api        tsc --noEmit          OK
-apps/web        tsc --noEmit          OK
-                next build            OK — 5 routes, Next.js 16.2.12
+pnpm check
+  packages/core   tsc --noEmit                  OK
+                  node --test                   30/30 pass
+  packages/db     tsc --noEmit                  OK
+  apps/api        tsc --noEmit                  OK
+  apps/web        next typegen && tsc --noEmit  OK
+pnpm turbo build
+  apps/web        next build                    OK — 5 routes, Next.js 16.5.3
+pnpm --filter @splitbills/api test:http         17/17 pass against PostgreSQL
 ```
 
-CI additionally applies the schema to a real PostgreSQL 17 + pgvector service
-on every push, which is what proves the HNSW index and its operator class are
-valid rather than merely well-typed. Both jobs green on the initial commit.
+CI also runs `pnpm audit --audit-level=high`, enables pgvector and applies the
+schema to a real PostgreSQL 17 + pgvector service on every push, which is what
+proves the HNSW index and its operator class are valid rather than merely
+well-typed. The API request tests then run against that database.
 
 The core suite brute-forces the split invariant across all totals from −50 to
 +50 for 1–7 participants, and asserts end-to-end that a four-expense trip with
 mixed split methods settles to exactly zero after applying the generated
 transfers.
 
-**Not yet verified:** no test exercises the HTTP layer against a live database,
-so `requireMembership`, the transactional writes, and idempotent replay are
-reviewed but not proven. Closing that is the first task of phase 2 — a seeded
-database plus a request-level pass over the API. Treat the authorization gates
-as unproven until it exists.
+The API request tests (`apps/api/test/http.test.ts`) cover sign-up, the
+access-control matrix (anonymous, non-member, viewer, member, admin, owner),
+cross-group ids, input errors returning 4xx, and idempotent replay including
+concurrent and post-delete reuse of a key.
+
+**Not yet verified:** no test drives the web UI, and the HTTP tests do not
+check balance or settle-up amounts end to end; those rest on the core suite.
 
 ---
 
 ## 8. Deployment
 
-Local: `docker compose up -d` gives Postgres 17 + pgvector, Redis, MinIO, and
-Frankfurter. No third-party account is needed to run the whole product.
+Local: `docker compose up -d` gives Postgres 17 + pgvector on 127.0.0.1. Redis,
+MinIO and Frankfurter start only with `--profile extras`; nothing uses them yet.
+No third-party account is needed to run the whole product.
 
 Hosted: web on Vercel, API on Railway/Fly.io/Render, Postgres on Neon, Redis on
 Upstash, storage on Cloudflare R2, email via Resend. Every one is swappable by
