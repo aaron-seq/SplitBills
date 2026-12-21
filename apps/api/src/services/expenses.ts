@@ -47,15 +47,15 @@ export async function createExpense(input: CreateExpenseInput) {
     throw invalid("An expense cannot be for zero");
   }
 
+  const payerIds = input.payers.map((p) => p.memberId);
+  if (new Set(payerIds).size !== payerIds.length) {
+    throw invalid("Each member can appear only once as a payer");
+  }
+
   // Replaying a request must return the original, not create a second expense.
   if (input.idempotencyKey) {
     const existing = await findByIdempotencyKey(input.groupId, input.idempotencyKey, input);
     if (existing) return existing;
-  }
-
-  const payerIds = input.payers.map((p) => p.memberId);
-  if (new Set(payerIds).size !== payerIds.length) {
-    throw invalid("Each member can appear only once as a payer");
   }
 
   if (input.categoryId) {
@@ -209,15 +209,19 @@ async function findByIdempotencyKey(groupId: string, key: string, input: CreateE
     throw conflict("This idempotency key was already used for a different expense");
   }
 
-  const shares = storedShares.map((s) => ({ userId: s.userId, amount: s.amount }));
-  return { ...row, payers, shares };
+  // Answer in the order the request listed people, as the first response did.
+  const shareOf = new Map(storedShares.map((s) => [s.userId, s.amount]));
+  const shares = input.participants.map((p) => ({ userId: p.memberId, amount: shareOf.get(p.memberId)! }));
+  const payerOf = new Map(payers.map((p) => [p.memberId, p.amount]));
+  const orderedPayers = input.payers.map((p) => ({ memberId: p.memberId, amount: payerOf.get(p.memberId)! }));
+  return { ...row, payers: orderedPayers, shares };
 }
 
 /** Same member ids with the same values, in any order. */
 function sameEntries(a: [string, bigint | null][], b: [string, bigint | null][]): boolean {
   if (a.length !== b.length) return false;
   const byId = new Map(a);
-  if (byId.size !== a.length) return false;
+  if (byId.size !== a.length || new Set(b.map(([id]) => id)).size !== b.length) return false;
   return b.every(([id, v]) => byId.has(id) && byId.get(id) === v);
 }
 

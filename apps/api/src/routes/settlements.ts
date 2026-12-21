@@ -26,7 +26,10 @@ const recordSettlementSchema = z
     currency: z.string().length(3).regex(/^[A-Za-z]{3}$/),
     method: z.string().max(40).optional(),
     notes: z.string().max(2000).optional(),
-    settledAt: z.coerce.date().optional(),
+    settledAt: z.iso
+      .datetime({ offset: true })
+      .transform((s) => new Date(s))
+      .optional(),
     idempotencyKey: z.string().uuid().optional(),
   })
   .strict();
@@ -103,6 +106,7 @@ export const settlementRoutes = new Hono<AppEnv>()
         existing.currency === currency &&
         existing.fromMemberId === body.fromMemberId &&
         existing.toMemberId === body.toMemberId &&
+        (existing.method ?? null) === (body.method ?? null) &&
         (body.settledAt === undefined || existing.settledAt.getTime() === body.settledAt.getTime());
       if (!sameRequest) {
         throw conflict("This idempotency key was already used for a different settlement");

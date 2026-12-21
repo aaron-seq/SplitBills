@@ -259,6 +259,57 @@ describe("input errors are 4xx, not 500", () => {
     assert.equal(unknown.status, 404);
   });
 
+  test("built-in categories are accepted and deleted ones are 404", async () => {
+    const [builtIn] = await db.insert(categories).values({ name: "Built-in" }).returning();
+    const ok = await createExpense(owner.cookie, groupA, ownerSeatA, { categoryId: builtIn!.id });
+    assert.equal(ok.status, 201);
+    const [gone] = await db
+      .insert(categories)
+      .values({ name: "Gone", groupId: groupA, deletedAt: new Date() })
+      .returning();
+    const res = await createExpense(owner.cookie, groupA, ownerSeatA, { categoryId: gone!.id });
+    assert.equal(res.status, 404);
+  });
+
+  test("a bad percentage is 422 and the message does not echo the input", async () => {
+    const res = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      splitMethod: "PERCENTAGE",
+      participants: [{ memberId: ownerSeatA, value: "<b>150</b>" }],
+    });
+    assert.equal(res.status, 422);
+    assert.ok(!JSON.stringify(res.body).includes("<b>"));
+  });
+
+  test("a value on an EQUAL split or an adjustment on a SHARES split is 422", async () => {
+    const equal = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      participants: [{ memberId: ownerSeatA, value: "5.00" }],
+    });
+    assert.equal(equal.status, 422);
+    const shares = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      splitMethod: "SHARES",
+      participants: [{ memberId: ownerSeatA, value: "1", adjustment: "1.00" }],
+    });
+    assert.equal(shares.status, 422);
+  });
+
+  test("dates must be ISO 8601 with an offset and a four-digit year", async () => {
+    for (const spentAt of ["+200000-01-01T00:00:00Z", null, "yesterday", "2026-12-21"]) {
+      const res = await createExpense(owner.cookie, groupA, ownerSeatA, { spentAt });
+      assert.equal(res.status, 422, String(spentAt));
+    }
+    const ok = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      spentAt: "2026-12-21T09:30:00+05:30",
+    });
+    assert.equal(ok.status, 201);
+    const settle = await recordSettlement(owner.cookie, groupA, { settledAt: "+200000-01-01T00:00:00Z" });
+    assert.equal(settle.status, 422);
+  });
+
+  test("deleting with a malformed id is 404", async () => {
+    const res = await call("DELETE", `/api/groups/${groupA}/expenses/not-a-uuid`, owner.cookie);
+    assert.equal(res.status, 404);
+  });
+
   test("a zero settlement and a settlement with oneself are 422", async () => {
     assert.equal((await recordSettlement(owner.cookie, groupA, { amount: "0.00" })).status, 422);
     const self = await recordSettlement(owner.cookie, groupA, { fromMemberId: ownerSeatA });
@@ -354,6 +405,36 @@ describe("idempotent create", () => {
     });
     assert.equal(fewerPeople.status, 409);
   });
+
+  test("reusing a key with only a different description is 409", async () => {
+    const key = randomUUID();
+    await createExpense(owner.cookie, groupA, ownerSeatA, { idempotencyKey: key });
+    const renamed = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      idempotencyKey: key,
+      description: "Lunch",
+    });
+    assert.equal(renamed.status, 409);
+  });
+
+  test("a replay that names one payer twice is 422, not a match", async () => {
+    const key = randomUUID();
+    const first = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      idempotencyKey: key,
+      payers: [
+        { memberId: ownerSeatA, amount: "15.00" },
+        { memberId: placeholderA, amount: "15.00" },
+      ],
+    });
+    assert.equal(first.status, 201);
+    const doubled = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      idempotencyKey: key,
+      payers: [
+        { memberId: ownerSeatA, amount: "15.00" },
+        { memberId: ownerSeatA, amount: "15.00" },
+      ],
+    });
+    assert.equal(doubled.status, 422);
+  });
 });
 
 describe("settlements", () => {
@@ -411,5 +492,45 @@ describe("settlements", () => {
       toMemberId: placeholderA,
     });
     assert.equal(reversed.status, 409);
+  });
+
+  test("reusing a key with a different method or date is 409", async () => {
+    const key = randomUUID();
+    const first = await recordSettlement(owner.cookie, groupA, {
+      idempotencyKey: key,
+      method: "cash",
+      settledAt: "2026-12-20T10:00:00Z",
+    });
+    assert.equal(first.status, 201);
+    const otherMethod = await recordSettlement(owner.cookie, groupA, {
+      idempotencyKey: key,
+      method: "upi",
+      settledAt: "2026-12-20T10:00:00Z",
+    });
+    assert.equal(otherMethod.status, 409);
+    const otherDate = await recordSettlement(owner.cookie, groupA, {
+      idempotencyKey: key,
+      method: "cash",
+      settledAt: "2026-12-19T10:00:00Z",
+    });
+    assert.equal(otherDate.status, 409);
+    const same = await recordSettlement(owner.cookie, groupA, {
+      idempotencyKey: key,
+      method: "cash",
+      settledAt: "2026-12-20T10:00:00Z",
+    });
+    assert.equal(same.status, 201);
+    assert.equal(same.body.settlement.id, first.body.settlement.id);
+  });
+
+  test("reusing the key of a voided settlement is 409", async () => {
+    const key = randomUUID();
+    const first = await recordSettlement(owner.cookie, groupA, { idempotencyKey: key });
+    await db
+      .update(settlements)
+      .set({ deletedAt: new Date() })
+      .where(eq(settlements.id, first.body.settlement.id));
+    const again = await recordSettlement(owner.cookie, groupA, { idempotencyKey: key });
+    assert.equal(again.status, 409);
   });
 });
