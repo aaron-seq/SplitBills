@@ -210,7 +210,7 @@ export const expenseRoutes = new Hono<AppEnv>()
     const { groupId, expenseId } = c.req.param();
     await requireMembership(groupId, user.id, "MEMBER");
 
-    await deleteExpense(expenseId, user.id);
+    await deleteExpense(groupId, expenseId, user.id);
     return c.json({ deleted: true });
   });
 

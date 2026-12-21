@@ -147,12 +147,14 @@ async function findByIdempotencyKey(groupId: string, key: string) {
  * honest — the row stops counting toward balances immediately, but nothing
  * about it is actually destroyed.
  */
-export async function deleteExpense(expenseId: string, actorId: string) {
+export async function deleteExpense(groupId: string, expenseId: string, actorId: string) {
   return db.transaction(async (tx) => {
     const [expense] = await tx
       .select()
       .from(expenses)
-      .where(and(eq(expenses.id, expenseId), isNull(expenses.deletedAt)))
+      .where(
+        and(eq(expenses.id, expenseId), eq(expenses.groupId, groupId), isNull(expenses.deletedAt)),
+      )
       .limit(1);
     if (!expense) throw notFound("Expense");
 
@@ -177,7 +179,7 @@ export async function deleteExpense(expenseId: string, actorId: string) {
     await tx
       .update(expenses)
       .set({ deletedAt: new Date(), updatedAt: new Date() })
-      .where(eq(expenses.id, expenseId));
+      .where(and(eq(expenses.id, expenseId), eq(expenses.groupId, groupId)));
 
     await tx.insert(activityLog).values({
       groupId: expense.groupId,
