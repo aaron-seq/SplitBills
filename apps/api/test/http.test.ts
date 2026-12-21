@@ -333,6 +333,27 @@ describe("idempotent create", () => {
     });
     assert.equal(different.status, 409);
   });
+
+  test("reusing a key for the same total but a different split is 409", async () => {
+    const key = randomUUID();
+    const both = [{ memberId: ownerSeatA }, { memberId: placeholderA }];
+    const first = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      idempotencyKey: key,
+      participants: both,
+    });
+    assert.equal(first.status, 201);
+    const otherPayer = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      idempotencyKey: key,
+      participants: both,
+      payers: [{ memberId: placeholderA, amount: "30.00" }],
+    });
+    assert.equal(otherPayer.status, 409);
+    const fewerPeople = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      idempotencyKey: key,
+      participants: [{ memberId: ownerSeatA }],
+    });
+    assert.equal(fewerPeople.status, 409);
+  });
 });
 
 describe("settlements", () => {
@@ -378,5 +399,17 @@ describe("settlements", () => {
       amount: "13.00",
     });
     assert.equal(different.status, 409);
+  });
+
+  test("reusing a key for the same amount in the other direction is 409", async () => {
+    const key = randomUUID();
+    const first = await recordSettlement(owner.cookie, groupA, { idempotencyKey: key });
+    assert.equal(first.status, 201);
+    const reversed = await recordSettlement(owner.cookie, groupA, {
+      idempotencyKey: key,
+      fromMemberId: ownerSeatA,
+      toMemberId: placeholderA,
+    });
+    assert.equal(reversed.status, 409);
   });
 });

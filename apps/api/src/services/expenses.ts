@@ -164,11 +164,7 @@ async function insertExpense(input: CreateExpenseInput, shares: { userId: string
  * were stored for it. The unique index covers deleted rows too, so the lookup
  * does as well: a key cannot quietly start a second life after a delete.
  */
-async function findByIdempotencyKey(
-  groupId: string,
-  key: string,
-  input: Pick<CreateExpenseInput, "amount" | "currency">,
-) {
+async function findByIdempotencyKey(groupId: string, key: string, input: CreateExpenseInput) {
   const [row] = await db
     .select()
     .from(expenses)
@@ -178,19 +174,51 @@ async function findByIdempotencyKey(
   if (row.deletedAt) {
     throw conflict("This idempotency key belongs to an expense that has been deleted");
   }
-  if (row.amount !== input.amount || row.currency !== input.currency.toUpperCase()) {
-    throw conflict("This idempotency key was already used for a different expense");
-  }
 
   const payers = await db
     .select({ memberId: expensePayers.memberId, amount: expensePayers.amount })
     .from(expensePayers)
     .where(eq(expensePayers.expenseId, row.id));
-  const shares = await db
-    .select({ userId: expenseShares.memberId, amount: expenseShares.amount })
+  const storedShares = await db
+    .select({
+      userId: expenseShares.memberId,
+      amount: expenseShares.amount,
+      inputValue: expenseShares.inputValue,
+    })
     .from(expenseShares)
     .where(eq(expenseShares.expenseId, row.id));
+
+  // A replay must be the same request, not just the same total: a changed payer,
+  // split or participant under an old key would otherwise look recorded when it was not.
+  const sameRequest =
+    row.amount === input.amount &&
+    row.currency === input.currency.toUpperCase() &&
+    row.description === input.description &&
+    row.splitMethod === input.splitMethod &&
+    (row.categoryId ?? null) === (input.categoryId ?? null) &&
+    (input.spentAt === undefined || row.spentAt.getTime() === input.spentAt.getTime()) &&
+    sameEntries(
+      payers.map((p) => [p.memberId, p.amount]),
+      input.payers.map((p) => [p.memberId, p.amount]),
+    ) &&
+    sameEntries(
+      storedShares.map((s) => [s.userId, s.inputValue]),
+      input.participants.map((p) => [p.memberId, p.value ?? p.adjustment ?? null]),
+    );
+  if (!sameRequest) {
+    throw conflict("This idempotency key was already used for a different expense");
+  }
+
+  const shares = storedShares.map((s) => ({ userId: s.userId, amount: s.amount }));
   return { ...row, payers, shares };
+}
+
+/** Same member ids with the same values, in any order. */
+function sameEntries(a: [string, bigint | null][], b: [string, bigint | null][]): boolean {
+  if (a.length !== b.length) return false;
+  const byId = new Map(a);
+  if (byId.size !== a.length) return false;
+  return b.every(([id, v]) => byId.has(id) && byId.get(id) === v);
 }
 
 /**

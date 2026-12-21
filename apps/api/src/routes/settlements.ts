@@ -98,7 +98,13 @@ export const settlementRoutes = new Hono<AppEnv>()
       if (existing.deletedAt) {
         throw conflict("This idempotency key belongs to a settlement that has been voided");
       }
-      if (existing.amount !== amount || existing.currency !== currency) {
+      const sameRequest =
+        existing.amount === amount &&
+        existing.currency === currency &&
+        existing.fromMemberId === body.fromMemberId &&
+        existing.toMemberId === body.toMemberId &&
+        (body.settledAt === undefined || existing.settledAt.getTime() === body.settledAt.getTime());
+      if (!sameRequest) {
         throw conflict("This idempotency key was already used for a different settlement");
       }
       return existing;
