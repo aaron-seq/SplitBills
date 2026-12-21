@@ -1,7 +1,10 @@
 import { z } from "zod";
 
-/** Secrets that have appeared in this repository and so are public. */
-const KNOWN_PLACEHOLDER_SECRETS = new Set(["replace-me-with-32-bytes-of-random"]);
+/** Secrets that have appeared in this repository (or its history) and so are public. */
+const KNOWN_PLACEHOLDER_SECRETS = new Set([
+  "replace-me-with-32-bytes-of-random",
+  "ci-only-secret-not-used-anywhere-else-0123456789",
+]);
 
 /**
  * Fail at boot, not at the first request that happens to need a missing key.

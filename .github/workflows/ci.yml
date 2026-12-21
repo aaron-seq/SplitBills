@@ -9,6 +9,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -84,10 +87,10 @@ jobs:
 
       # Sign-up, the access-control matrix, input errors and idempotent replay,
       # through the real HTTP stack against the database above.
+      # A fresh secret each run, so no usable value ever sits in the repository.
       - name: API request tests
-        run: pnpm --filter @splitbills/api test:http
+        run: BETTER_AUTH_SECRET="$(openssl rand -base64 32)" pnpm --filter @splitbills/api test:http
         env:
           DATABASE_URL: postgresql://splitbills:splitbills@localhost:5432/splitbills
-          BETTER_AUTH_SECRET: ci-only-secret-not-used-anywhere-else-0123456789
           BETTER_AUTH_URL: http://localhost:3001
           WEB_ORIGIN: http://localhost:3000
