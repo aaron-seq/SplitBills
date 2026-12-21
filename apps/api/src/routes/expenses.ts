@@ -11,7 +11,6 @@ import {
   isNull,
   lt,
 } from "@splitbills/db";
-import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 
@@ -19,6 +18,7 @@ import { assertUuid, requireMembership } from "../lib/access.ts";
 import { invalid, notFound } from "../lib/errors.ts";
 import { money } from "../lib/json.ts";
 import { currentUser, type AppEnv } from "../lib/session.ts";
+import { validate } from "../lib/validate.ts";
 import { createExpense, deleteExpense } from "../services/expenses.ts";
 
 /** Decimal string, e.g. "12.34". Parsed against the expense currency server-side. */
@@ -58,7 +58,7 @@ const listQuerySchema = z.object({
 
 export const expenseRoutes = new Hono<AppEnv>()
 
-  .get("/:groupId/expenses", zValidator("query", listQuerySchema), async (c) => {
+  .get("/:groupId/expenses", validate("query", listQuerySchema), async (c) => {
     const user = currentUser(c);
     const groupId = c.req.param("groupId");
     await requireMembership(groupId, user.id, "VIEWER");
@@ -106,7 +106,7 @@ export const expenseRoutes = new Hono<AppEnv>()
     });
   })
 
-  .post("/:groupId/expenses", zValidator("json", createExpenseSchema), async (c) => {
+  .post("/:groupId/expenses", validate("json", createExpenseSchema), async (c) => {
     const user = currentUser(c);
     const groupId = c.req.param("groupId");
     await requireMembership(groupId, user.id, "MEMBER");

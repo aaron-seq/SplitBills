@@ -1,4 +1,3 @@
-import { zValidator } from "@hono/zod-validator";
 import {
   activityLog,
   and,
@@ -16,6 +15,7 @@ import { requireMembership } from "../lib/access.ts";
 import { notFound } from "../lib/errors.ts";
 import { money } from "../lib/json.ts";
 import { currentUser, type AppEnv } from "../lib/session.ts";
+import { validate } from "../lib/validate.ts";
 import { computeGroupBalances } from "../services/ledger.ts";
 
 const currencyCode = z.string().length(3).regex(/^[A-Za-z]{3}$/).transform((s) => s.toUpperCase());
@@ -67,7 +67,7 @@ export const groupRoutes = new Hono<AppEnv>()
     return c.json({ groups: rows });
   })
 
-  .post("/", zValidator("json", createGroupSchema), async (c) => {
+  .post("/", validate("json", createGroupSchema), async (c) => {
     const user = currentUser(c);
     const body = c.req.valid("json");
 
@@ -176,7 +176,7 @@ export const groupRoutes = new Hono<AppEnv>()
 
   .post(
     "/:groupId/members",
-    zValidator(
+    validate(
       "json",
       z.object({
         displayName: z.string().min(1).max(120),
