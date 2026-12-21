@@ -2,6 +2,13 @@ import { and, db, eq, groupMembers, isNull } from "@splitbills/db";
 
 import { forbidden, notFound } from "./errors.ts";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Ids in the URL are UUIDs; anything else cannot exist, so it is a 404, not a database error. */
+export function assertUuid(id: string, what: string): void {
+  if (!UUID_RE.test(id)) throw notFound(what);
+}
+
 export type GroupRole = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
 
 const RANK: Record<GroupRole, number> = { VIEWER: 0, MEMBER: 1, ADMIN: 2, OWNER: 3 };
@@ -29,6 +36,7 @@ export async function requireMembership(
   userId: string,
   minimumRole: GroupRole = "MEMBER",
 ): Promise<Membership> {
+  assertUuid(groupId, "Group");
   const [member] = await db
     .select({
       memberId: groupMembers.id,

@@ -91,15 +91,21 @@ export const settlementRoutes = new Hono<AppEnv>()
         .select()
         .from(settlements)
         .where(
-          and(
-            eq(settlements.groupId, groupId),
-            eq(settlements.idempotencyKey, body.idempotencyKey),
-            isNull(settlements.deletedAt),
-          ),
+          and(eq(settlements.groupId, groupId), eq(settlements.idempotencyKey, body.idempotencyKey)),
         )
         .limit(1);
       if (existing) {
-        return c.json({ settlement: { ...existing, ...money(existing.amount, currency) } }, 200);
+        // The unique index covers deleted rows, so a voided settlement's key stays spent.
+        if (existing.deletedAt) {
+          throw conflict("This idempotency key belongs to a settlement that has been voided");
+        }
+        if (existing.amount !== amount || existing.currency !== currency) {
+          throw conflict("This idempotency key was already used for a different settlement");
+        }
+        return c.json(
+          { settlement: { ...existing, ...money(existing.amount, existing.currency) } },
+          200,
+        );
       }
     }
 

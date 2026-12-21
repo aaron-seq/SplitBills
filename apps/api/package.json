@@ -11,7 +11,8 @@
     "dev": "node --watch --env-file=../../.env src/index.ts",
     "start": "node --env-file=../../.env src/index.ts",
     "build": "tsc --noEmit",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:http": "node --env-file-if-exists=../../.env --test test/*.test.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",

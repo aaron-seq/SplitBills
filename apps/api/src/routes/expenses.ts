@@ -15,8 +15,8 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 
-import { requireMembership } from "../lib/access.ts";
-import { notFound } from "../lib/errors.ts";
+import { assertUuid, requireMembership } from "../lib/access.ts";
+import { invalid, notFound } from "../lib/errors.ts";
 import { money } from "../lib/json.ts";
 import { currentUser, type AppEnv } from "../lib/session.ts";
 import { createExpense, deleteExpense } from "../services/expenses.ts";
@@ -51,17 +51,21 @@ const createExpenseSchema = z
   })
   .strict();
 
+const listQuerySchema = z.object({
+  cursor: z.iso.datetime({ offset: true }).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
 export const expenseRoutes = new Hono<AppEnv>()
 
-  .get("/:groupId/expenses", async (c) => {
+  .get("/:groupId/expenses", zValidator("query", listQuerySchema), async (c) => {
     const user = currentUser(c);
     const groupId = c.req.param("groupId");
     await requireMembership(groupId, user.id, "VIEWER");
 
     // Cursor pagination on spentAt: offset pagination drifts when rows are
     // inserted mid-scroll, which is exactly what an active group does.
-    const cursor = c.req.query("cursor");
-    const limit = Math.min(Number(c.req.query("limit") ?? 50), 100);
+    const { cursor, limit } = c.req.valid("query");
 
     const rows = await db
       .select({
@@ -155,6 +159,7 @@ export const expenseRoutes = new Hono<AppEnv>()
     const user = currentUser(c);
     const { groupId, expenseId } = c.req.param();
     await requireMembership(groupId, user.id, "VIEWER");
+    assertUuid(expenseId, "Expense");
 
     const [expense] = await db
       .select()
@@ -209,6 +214,7 @@ export const expenseRoutes = new Hono<AppEnv>()
     const user = currentUser(c);
     const { groupId, expenseId } = c.req.param();
     await requireMembership(groupId, user.id, "MEMBER");
+    assertUuid(expenseId, "Expense");
 
     await deleteExpense(groupId, expenseId, user.id);
     return c.json({ deleted: true });
@@ -222,12 +228,12 @@ export const expenseRoutes = new Hono<AppEnv>()
 function parseSplitValue(value: string, method: string, currency: string): bigint {
   switch (method) {
     case "SHARES":
-      if (!/^\d+$/.test(value)) throw new Error(`Share count must be a whole number: ${value}`);
+      if (!/^\d+$/.test(value)) throw invalid(`Share count must be a whole number: ${value}`);
       return BigInt(value);
     case "PERCENTAGE": {
       // "33.33" -> 3333 basis points. Two decimal places, same as the UI allows.
       if (!/^\d{1,3}(\.\d{1,2})?$/.test(value)) {
-        throw new Error(`Percentage must be between 0 and 100 with up to 2 decimals: ${value}`);
+        throw invalid(`Percentage must be between 0 and 100 with up to 2 decimals: ${value}`);
       }
       const [whole = "0", fraction = ""] = value.split(".");
       return BigInt(whole + fraction.padEnd(2, "0"));

@@ -2,6 +2,7 @@ import { assertPayersCoverTotal, computeSplit, type SplitMethod } from "@splitbi
 import {
   activityLog,
   and,
+  categories,
   db,
   eq,
   expensePayers,
@@ -9,10 +10,11 @@ import {
   expenseShares,
   expenseVersions,
   isNull,
+  or,
 } from "@splitbills/db";
 
 import { assertMembersInGroup } from "../lib/access.ts";
-import { notFound } from "../lib/errors.ts";
+import { conflict, invalid, isUniqueViolation, notFound } from "../lib/errors.ts";
 
 export interface CreateExpenseInput {
   groupId: string;
@@ -42,13 +44,33 @@ export interface CreateExpenseInput {
  */
 export async function createExpense(input: CreateExpenseInput) {
   if (input.amount === 0n) {
-    throw new Error("An expense cannot be for zero");
+    throw invalid("An expense cannot be for zero");
   }
 
   // Replaying a request must return the original, not create a second expense.
   if (input.idempotencyKey) {
-    const existing = await findByIdempotencyKey(input.groupId, input.idempotencyKey);
+    const existing = await findByIdempotencyKey(input.groupId, input.idempotencyKey, input);
     if (existing) return existing;
+  }
+
+  const payerIds = input.payers.map((p) => p.memberId);
+  if (new Set(payerIds).size !== payerIds.length) {
+    throw invalid("Each member can appear only once as a payer");
+  }
+
+  if (input.categoryId) {
+    const [category] = await db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(
+        and(
+          eq(categories.id, input.categoryId),
+          or(isNull(categories.groupId), eq(categories.groupId, input.groupId)),
+          isNull(categories.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!category) throw notFound("Category");
   }
 
   const memberIds = [
@@ -72,6 +94,19 @@ export async function createExpense(input: CreateExpenseInput) {
     })),
   );
 
+  try {
+    return await insertExpense(input, shares);
+  } catch (err) {
+    // Two requests with the same key raced past the lookup; the index caught it.
+    if (input.idempotencyKey && isUniqueViolation(err, "expenses_idempotency_idx")) {
+      const existing = await findByIdempotencyKey(input.groupId, input.idempotencyKey, input);
+      if (existing) return existing;
+    }
+    throw err;
+  }
+}
+
+async function insertExpense(input: CreateExpenseInput, shares: { userId: string; amount: bigint }[]) {
   return db.transaction(async (tx) => {
     const [expense] = await tx
       .insert(expenses)
@@ -124,20 +159,38 @@ export async function createExpense(input: CreateExpenseInput) {
   });
 }
 
-async function findByIdempotencyKey(groupId: string, key: string) {
+/**
+ * The original expense for a replayed key, with the payer and share rows that
+ * were stored for it. The unique index covers deleted rows too, so the lookup
+ * does as well: a key cannot quietly start a second life after a delete.
+ */
+async function findByIdempotencyKey(
+  groupId: string,
+  key: string,
+  input: Pick<CreateExpenseInput, "amount" | "currency">,
+) {
   const [row] = await db
     .select()
     .from(expenses)
-    .where(
-      and(
-        eq(expenses.groupId, groupId),
-        eq(expenses.idempotencyKey, key),
-        isNull(expenses.deletedAt),
-      ),
-    )
+    .where(and(eq(expenses.groupId, groupId), eq(expenses.idempotencyKey, key)))
     .limit(1);
   if (!row) return null;
-  return { ...row, payers: [], shares: [] };
+  if (row.deletedAt) {
+    throw conflict("This idempotency key belongs to an expense that has been deleted");
+  }
+  if (row.amount !== input.amount || row.currency !== input.currency.toUpperCase()) {
+    throw conflict("This idempotency key was already used for a different expense");
+  }
+
+  const payers = await db
+    .select({ memberId: expensePayers.memberId, amount: expensePayers.amount })
+    .from(expensePayers)
+    .where(eq(expensePayers.expenseId, row.id));
+  const shares = await db
+    .select({ userId: expenseShares.memberId, amount: expenseShares.amount })
+    .from(expenseShares)
+    .where(eq(expenseShares.expenseId, row.id));
+  return { ...row, payers, shares };
 }
 
 /**
