@@ -20,6 +20,8 @@ Thumbs.db
 
 coverage/
 *.tsbuildinfo
+# Written by next dev/build/typegen; Next.js says not to commit it.
+next-env.d.ts
 
 .vercel/
 .wrangler/
