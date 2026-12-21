@@ -1,4 +1,4 @@
-import { db } from "@splitbills/db";
+import { accounts, db, sessions, users, verifications } from "@splitbills/db";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 
@@ -15,13 +15,18 @@ export const auth = betterAuth({
   baseURL: env.BETTER_AUTH_URL,
   trustedOrigins: [env.WEB_ORIGIN],
 
-  database: drizzleAdapter(db, { provider: "pg" }),
+  // The schema exports plural names (`users`); Better Auth looks models up by
+  // their singular table names, so map them explicitly.
+  database: drizzleAdapter(db, {
+    provider: "pg",
+    schema: { user: users, session: sessions, account: accounts, verification: verifications },
+  }),
 
   emailAndPassword: {
     enabled: true,
-    // Requiring verification with no mail transport configured would lock a
-    // self-hoster out of their own instance on first run.
-    requireEmailVerification: features.email,
+    // No verification email is sent yet, so requiring verification would lock
+    // every user out (#19). Turn this on together with a sendVerificationEmail.
+    requireEmailVerification: false,
   },
 
   socialProviders: {
@@ -51,10 +56,6 @@ export const auth = betterAuth({
       locale: { type: "string", defaultValue: "en", input: true },
       timezone: { type: "string", defaultValue: "UTC", input: true },
     },
-  },
-
-  advanced: {
-    database: { generateId: false },
   },
 });
 
