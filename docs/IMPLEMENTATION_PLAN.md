@@ -1,6 +1,8 @@
 # SplitBills — Implementation Plan
 
-Revision 2 · 2026-07-31 · supersedes the original `SplitBills mock implementation_plan`
+Revision 2 · 2026-07-31 · supersedes the original `SplitBills mock implementation_plan`.
+Revision 1 is kept in Git history only:
+`git show 8f9b94a:docs/archive/implementation-plan-r1.md`.
 
 ---
 
