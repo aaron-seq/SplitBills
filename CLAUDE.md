@@ -4,14 +4,16 @@ Open-source collaborative expense platform. pnpm monorepo, TypeScript throughout
 
 ## Commands
 
+First-time setup (`.env`, auth secret, database, schema) is the
+[README quick start](README.md#quick-start).
+
 ```bash
-pnpm install
-docker compose up -d          # postgres+pgvector, redis, minio, frankfurter
 pnpm db:push                  # apply schema (dev)
 pnpm dev                      # web :3000, api :3001
 
-pnpm check                    # typecheck + test + lint — run before saying done
-pnpm --filter @splitbills/core test    # money engine tests (fast, no DB)
+pnpm check                    # typecheck + test (no linter yet) — run before saying done
+pnpm --filter @splitbills/core test      # money engine tests (fast, no DB)
+pnpm --filter @splitbills/api test:http  # API request tests (needs the dev database)
 ```
 
 Node 22.18+ is required: the core package's tests are plain `node --test` over
@@ -64,6 +66,8 @@ expense without its payer and share rows is corrupt data, not a partial success.
 - Soft delete via `deletedAt`. Every read filters `isNull(deletedAt)`.
 - Mutations that a client could retry take an `idempotencyKey`.
 - FX rates are snapshotted onto the expense at creation and never recomputed.
+  Not built yet: `expenses.exchangeRate` exists but nothing writes it, so do
+  not describe conversion as working.
 - Deliberate shortcuts are marked `ponytail:` with their ceiling and upgrade path.
 
 ## Style

@@ -11,18 +11,21 @@ import {
   isNull,
   lt,
 } from "@splitbills/db";
-import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 
-import { requireMembership } from "../lib/access.ts";
-import { notFound } from "../lib/errors.ts";
+import { assertUuid, requireMembership } from "../lib/access.ts";
+import { invalid, notFound } from "../lib/errors.ts";
 import { money } from "../lib/json.ts";
 import { currentUser, type AppEnv } from "../lib/session.ts";
+import { validate } from "../lib/validate.ts";
 import { createExpense, deleteExpense } from "../services/expenses.ts";
 
 /** Decimal string, e.g. "12.34". Parsed against the expense currency server-side. */
 const decimal = z.string().regex(/^-?\d{1,15}(\.\d{1,4})?$/, "Expected a decimal amount");
+
+/** ISO 8601 with an offset; years 0000-9999, so it always fits a Postgres timestamp. */
+const isoDate = z.iso.datetime({ offset: true }).transform((s) => new Date(s));
 
 const createExpenseSchema = z
   .object({
@@ -32,36 +35,63 @@ const createExpenseSchema = z
     currency: z.string().length(3).regex(/^[A-Za-z]{3}$/),
     splitMethod: z.enum(["EQUAL", "EXACT", "PERCENTAGE", "SHARES", "ADJUSTMENT"]).default("EQUAL"),
     categoryId: z.string().uuid().optional(),
-    spentAt: z.coerce.date().optional(),
+    spentAt: isoDate.optional(),
     payers: z
       .array(z.object({ memberId: z.string().uuid(), amount: decimal }))
-      .min(1, "At least one payer is required"),
+      .min(1, "At least one payer is required")
+      .max(100),
     participants: z
       .array(
         z.object({
           memberId: z.string().uuid(),
           /** Shares: count. Percentage: percent as a decimal string. Exact: amount. */
-          value: z.string().optional(),
+          value: z.string().max(32).optional(),
           adjustment: decimal.optional(),
         }),
       )
-      .min(1, "At least one participant is required"),
+      .min(1, "At least one participant is required")
+      .max(100),
     /** Client-generated UUID; makes a retried create return the original expense. */
     idempotencyKey: z.string().uuid().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((body, ctx) => {
+    // Each split method reads one kind of input. Accepting the other would let two
+    // different-looking requests produce the same split, or the same request differ.
+    body.participants.forEach((p, i) => {
+      const takesValue = !["EQUAL", "ADJUSTMENT"].includes(body.splitMethod);
+      if (p.value !== undefined && !takesValue) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["participants", i, "value"],
+          message: `${body.splitMethod} splits take no value`,
+        });
+      }
+      if (p.adjustment !== undefined && body.splitMethod !== "ADJUSTMENT") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["participants", i, "adjustment"],
+          message: "Only ADJUSTMENT splits take an adjustment",
+        });
+      }
+    });
+  });
+
+const listQuerySchema = z.object({
+  cursor: z.iso.datetime({ offset: true }).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
 
 export const expenseRoutes = new Hono<AppEnv>()
 
-  .get("/:groupId/expenses", async (c) => {
+  .get("/:groupId/expenses", validate("query", listQuerySchema), async (c) => {
     const user = currentUser(c);
     const groupId = c.req.param("groupId");
     await requireMembership(groupId, user.id, "VIEWER");
 
     // Cursor pagination on spentAt: offset pagination drifts when rows are
     // inserted mid-scroll, which is exactly what an active group does.
-    const cursor = c.req.query("cursor");
-    const limit = Math.min(Number(c.req.query("limit") ?? 50), 100);
+    const { cursor, limit } = c.req.valid("query");
 
     const rows = await db
       .select({
@@ -102,7 +132,7 @@ export const expenseRoutes = new Hono<AppEnv>()
     });
   })
 
-  .post("/:groupId/expenses", zValidator("json", createExpenseSchema), async (c) => {
+  .post("/:groupId/expenses", validate("json", createExpenseSchema), async (c) => {
     const user = currentUser(c);
     const groupId = c.req.param("groupId");
     await requireMembership(groupId, user.id, "MEMBER");
@@ -155,6 +185,7 @@ export const expenseRoutes = new Hono<AppEnv>()
     const user = currentUser(c);
     const { groupId, expenseId } = c.req.param();
     await requireMembership(groupId, user.id, "VIEWER");
+    assertUuid(expenseId, "Expense");
 
     const [expense] = await db
       .select()
@@ -209,8 +240,9 @@ export const expenseRoutes = new Hono<AppEnv>()
     const user = currentUser(c);
     const { groupId, expenseId } = c.req.param();
     await requireMembership(groupId, user.id, "MEMBER");
+    assertUuid(expenseId, "Expense");
 
-    await deleteExpense(expenseId, user.id);
+    await deleteExpense(groupId, expenseId, user.id);
     return c.json({ deleted: true });
   });
 
@@ -222,12 +254,12 @@ export const expenseRoutes = new Hono<AppEnv>()
 function parseSplitValue(value: string, method: string, currency: string): bigint {
   switch (method) {
     case "SHARES":
-      if (!/^\d+$/.test(value)) throw new Error(`Share count must be a whole number: ${value}`);
+      if (!/^\d+$/.test(value)) throw invalid("Share count must be a whole number");
       return BigInt(value);
     case "PERCENTAGE": {
       // "33.33" -> 3333 basis points. Two decimal places, same as the UI allows.
       if (!/^\d{1,3}(\.\d{1,2})?$/.test(value)) {
-        throw new Error(`Percentage must be between 0 and 100 with up to 2 decimals: ${value}`);
+        throw invalid("Percentage must be between 0 and 100 with up to 2 decimals");
       }
       const [whole = "0", fraction = ""] = value.split(".");
       return BigInt(whole + fraction.padEnd(2, "0"));

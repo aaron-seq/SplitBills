@@ -14,6 +14,14 @@ export const forbidden = (why = "You do not have access to this resource") =>
   new ApiError(403, why);
 export const unauthorized = () => new ApiError(401, "Sign in to continue");
 export const conflict = (why: string) => new ApiError(409, why);
+export const invalid = (why: string) => new ApiError(422, why);
+
+/** Postgres unique_violation, for races that a pre-check cannot close. */
+export function isUniqueViolation(err: unknown, constraint: string): boolean {
+  const e = err as { code?: string; constraint?: string; cause?: { code?: string; constraint?: string } };
+  const pg = e?.code ? e : e?.cause;
+  return pg?.code === "23505" && pg?.constraint === constraint;
+}
 
 /**
  * One place that turns any thrown value into a JSON body.

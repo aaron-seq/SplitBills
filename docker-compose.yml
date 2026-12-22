@@ -5,31 +5,36 @@ services:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
     environment:
-      POSTGRES_USER: splitbills
-      POSTGRES_PASSWORD: splitbills
-      POSTGRES_DB: splitbills
+      POSTGRES_USER: ${POSTGRES_USER:-splitbills}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-splitbills}
+      POSTGRES_DB: ${POSTGRES_DB:-splitbills}
+    # Bound to this machine only. The defaults are for local development; set
+    # POSTGRES_PASSWORD in the environment before exposing anything.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       # Creates the vector extension before anything tries to use it.
       - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U splitbills"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  # The services below are not used by the code yet. They start only with
+  # `docker compose --profile extras up -d`.
   redis:
     image: redis:7-alpine
+    profiles: [extras]
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-splitbills}
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redisdata:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD:-splitbills} ping"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -37,23 +42,25 @@ services:
   # S3-compatible object storage, stands in for Cloudflare R2 locally.
   minio:
     image: minio/minio
+    profiles: [extras]
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: splitbills
-      MINIO_ROOT_PASSWORD: splitbills
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-splitbills}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-splitbills-local}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - miniodata:/data
 
   # Self-hosted FX rates (ECB data, no API key). Keeps the whole stack offline-capable.
   frankfurter:
     image: lineofflight/frankfurter
+    profiles: [extras]
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
 
 volumes:
   pgdata:

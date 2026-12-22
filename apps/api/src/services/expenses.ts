@@ -2,6 +2,7 @@ import { assertPayersCoverTotal, computeSplit, type SplitMethod } from "@splitbi
 import {
   activityLog,
   and,
+  categories,
   db,
   eq,
   expensePayers,
@@ -9,10 +10,11 @@ import {
   expenseShares,
   expenseVersions,
   isNull,
+  or,
 } from "@splitbills/db";
 
 import { assertMembersInGroup } from "../lib/access.ts";
-import { notFound } from "../lib/errors.ts";
+import { conflict, invalid, isUniqueViolation, notFound } from "../lib/errors.ts";
 
 export interface CreateExpenseInput {
   groupId: string;
@@ -42,13 +44,33 @@ export interface CreateExpenseInput {
  */
 export async function createExpense(input: CreateExpenseInput) {
   if (input.amount === 0n) {
-    throw new Error("An expense cannot be for zero");
+    throw invalid("An expense cannot be for zero");
+  }
+
+  const payerIds = input.payers.map((p) => p.memberId);
+  if (new Set(payerIds).size !== payerIds.length) {
+    throw invalid("Each member can appear only once as a payer");
   }
 
   // Replaying a request must return the original, not create a second expense.
   if (input.idempotencyKey) {
-    const existing = await findByIdempotencyKey(input.groupId, input.idempotencyKey);
+    const existing = await findByIdempotencyKey(input.groupId, input.idempotencyKey, input);
     if (existing) return existing;
+  }
+
+  if (input.categoryId) {
+    const [category] = await db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(
+        and(
+          eq(categories.id, input.categoryId),
+          or(isNull(categories.groupId), eq(categories.groupId, input.groupId)),
+          isNull(categories.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!category) throw notFound("Category");
   }
 
   const memberIds = [
@@ -72,6 +94,19 @@ export async function createExpense(input: CreateExpenseInput) {
     })),
   );
 
+  try {
+    return await insertExpense(input, shares);
+  } catch (err) {
+    // Two requests with the same key raced past the lookup; the index caught it.
+    if (input.idempotencyKey && isUniqueViolation(err, "expenses_idempotency_idx")) {
+      const existing = await findByIdempotencyKey(input.groupId, input.idempotencyKey, input);
+      if (existing) return existing;
+    }
+    throw err;
+  }
+}
+
+async function insertExpense(input: CreateExpenseInput, shares: { userId: string; amount: bigint }[]) {
   return db.transaction(async (tx) => {
     const [expense] = await tx
       .insert(expenses)
@@ -124,20 +159,70 @@ export async function createExpense(input: CreateExpenseInput) {
   });
 }
 
-async function findByIdempotencyKey(groupId: string, key: string) {
+/**
+ * The original expense for a replayed key, with the payer and share rows that
+ * were stored for it. The unique index covers deleted rows too, so the lookup
+ * does as well: a key cannot quietly start a second life after a delete.
+ */
+async function findByIdempotencyKey(groupId: string, key: string, input: CreateExpenseInput) {
   const [row] = await db
     .select()
     .from(expenses)
-    .where(
-      and(
-        eq(expenses.groupId, groupId),
-        eq(expenses.idempotencyKey, key),
-        isNull(expenses.deletedAt),
-      ),
-    )
+    .where(and(eq(expenses.groupId, groupId), eq(expenses.idempotencyKey, key)))
     .limit(1);
   if (!row) return null;
-  return { ...row, payers: [], shares: [] };
+  if (row.deletedAt) {
+    throw conflict("This idempotency key belongs to an expense that has been deleted");
+  }
+
+  const payers = await db
+    .select({ memberId: expensePayers.memberId, amount: expensePayers.amount })
+    .from(expensePayers)
+    .where(eq(expensePayers.expenseId, row.id));
+  const storedShares = await db
+    .select({
+      userId: expenseShares.memberId,
+      amount: expenseShares.amount,
+      inputValue: expenseShares.inputValue,
+    })
+    .from(expenseShares)
+    .where(eq(expenseShares.expenseId, row.id));
+
+  // A replay must be the same request, not just the same total: a changed payer,
+  // split or participant under an old key would otherwise look recorded when it was not.
+  const sameRequest =
+    row.amount === input.amount &&
+    row.currency === input.currency.toUpperCase() &&
+    row.description === input.description &&
+    row.splitMethod === input.splitMethod &&
+    (row.categoryId ?? null) === (input.categoryId ?? null) &&
+    (input.spentAt === undefined || row.spentAt.getTime() === input.spentAt.getTime()) &&
+    sameEntries(
+      payers.map((p) => [p.memberId, p.amount]),
+      input.payers.map((p) => [p.memberId, p.amount]),
+    ) &&
+    sameEntries(
+      storedShares.map((s) => [s.userId, s.inputValue]),
+      input.participants.map((p) => [p.memberId, p.value ?? p.adjustment ?? null]),
+    );
+  if (!sameRequest) {
+    throw conflict("This idempotency key was already used for a different expense");
+  }
+
+  // Answer in the order the request listed people, as the first response did.
+  const shareOf = new Map(storedShares.map((s) => [s.userId, s.amount]));
+  const shares = input.participants.map((p) => ({ userId: p.memberId, amount: shareOf.get(p.memberId)! }));
+  const payerOf = new Map(payers.map((p) => [p.memberId, p.amount]));
+  const orderedPayers = input.payers.map((p) => ({ memberId: p.memberId, amount: payerOf.get(p.memberId)! }));
+  return { ...row, payers: orderedPayers, shares };
+}
+
+/** Same member ids with the same values, in any order. */
+function sameEntries(a: [string, bigint | null][], b: [string, bigint | null][]): boolean {
+  if (a.length !== b.length) return false;
+  const byId = new Map(a);
+  if (byId.size !== a.length || new Set(b.map(([id]) => id)).size !== b.length) return false;
+  return b.every(([id, v]) => byId.has(id) && byId.get(id) === v);
 }
 
 /**
@@ -147,12 +232,14 @@ async function findByIdempotencyKey(groupId: string, key: string) {
  * honest — the row stops counting toward balances immediately, but nothing
  * about it is actually destroyed.
  */
-export async function deleteExpense(expenseId: string, actorId: string) {
+export async function deleteExpense(groupId: string, expenseId: string, actorId: string) {
   return db.transaction(async (tx) => {
     const [expense] = await tx
       .select()
       .from(expenses)
-      .where(and(eq(expenses.id, expenseId), isNull(expenses.deletedAt)))
+      .where(
+        and(eq(expenses.id, expenseId), eq(expenses.groupId, groupId), isNull(expenses.deletedAt)),
+      )
       .limit(1);
     if (!expense) throw notFound("Expense");
 
@@ -177,7 +264,7 @@ export async function deleteExpense(expenseId: string, actorId: string) {
     await tx
       .update(expenses)
       .set({ deletedAt: new Date(), updatedAt: new Date() })
-      .where(eq(expenses.id, expenseId));
+      .where(and(eq(expenses.id, expenseId), eq(expenses.groupId, groupId)));
 
     await tx.insert(activityLog).values({
       groupId: expense.groupId,

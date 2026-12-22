@@ -9,6 +9,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -24,6 +27,10 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+
+      # Fails on any high or critical advisory in the lockfile.
+      - name: Dependency audit
+        run: pnpm audit --audit-level=high
 
       # Run the money engine first and on its own. It needs no database and
       # takes about a second, so a break there fails the run before anything
@@ -65,9 +72,25 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # db:push does not create extensions; the embeddings table needs pgvector.
+      - name: Enable pgvector
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector"
+        env:
+          DATABASE_URL: postgresql://splitbills:splitbills@localhost:5432/splitbills
+
       # Proves the schema actually applies to a real Postgres, including the
       # pgvector HNSW index whose operator class drizzle-kit has gotten wrong before.
       - name: Apply schema
         run: pnpm db:push --force
         env:
           DATABASE_URL: postgresql://splitbills:splitbills@localhost:5432/splitbills
+
+      # Sign-up, the access-control matrix, input errors and idempotent replay,
+      # through the real HTTP stack against the database above.
+      # A fresh secret each run, so no usable value ever sits in the repository.
+      - name: API request tests
+        run: BETTER_AUTH_SECRET="$(openssl rand -base64 32)" pnpm --filter @splitbills/api test:http
+        env:
+          DATABASE_URL: postgresql://splitbills:splitbills@localhost:5432/splitbills
+          BETTER_AUTH_URL: http://localhost:3001
+          WEB_ORIGIN: http://localhost:3000
