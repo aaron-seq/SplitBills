@@ -18,19 +18,16 @@ import { assertUuid, requireMembership } from "../lib/access.ts";
 import { invalid, notFound } from "../lib/errors.ts";
 import { money } from "../lib/json.ts";
 import { currentUser, type AppEnv } from "../lib/session.ts";
-import { validate } from "../lib/validate.ts";
+import { isoDate, text, validate } from "../lib/validate.ts";
 import { createExpense, deleteExpense } from "../services/expenses.ts";
 
 /** Decimal string, e.g. "12.34". Parsed against the expense currency server-side. */
 const decimal = z.string().regex(/^-?\d{1,15}(\.\d{1,4})?$/, "Expected a decimal amount");
 
-/** ISO 8601 with an offset; years 0000-9999, so it always fits a Postgres timestamp. */
-const isoDate = z.iso.datetime({ offset: true }).transform((s) => new Date(s));
-
 const createExpenseSchema = z
   .object({
-    description: z.string().min(1).max(200),
-    notes: z.string().max(4000).optional(),
+    description: text(1, 200),
+    notes: text(0, 4000).optional(),
     amount: decimal,
     currency: z.string().length(3).regex(/^[A-Za-z]{3}$/),
     splitMethod: z.enum(["EQUAL", "EXACT", "PERCENTAGE", "SHARES", "ADJUSTMENT"]).default("EQUAL"),

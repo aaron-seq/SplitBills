@@ -1,8 +1,14 @@
 import { accounts, db, sessions, users, verifications } from "@splitbills/db";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import { z } from "zod";
 
 import { env, features } from "./env.ts";
+import { hasNullCharacter } from "./lib/validate.ts";
+
+/** Better Auth checks these on sign-up but takes any type on update. */
+const profileText = z.object({ name: z.string().optional(), image: z.string().nullish() });
 
 /**
  * Better Auth owns sessions, OAuth, and password hashing. We keep our own
@@ -50,11 +56,34 @@ export const auth = betterAuth({
     cookieCache: { enabled: true, maxAge: 5 * 60 },
   },
 
+  hooks: {
+    // Better Auth has its own routes, so lib/validate.ts never sees these requests.
+    // Passwords are hashed, not stored as text, so they may hold anything.
+    before: createAuthMiddleware(async (ctx) => {
+      const { name, image } = ctx.body ?? {};
+      if (ctx.path === "/update-user" && !profileText.safeParse({ name, image }).success) {
+        throw new APIError("UNPROCESSABLE_ENTITY", { message: "Name and image must be text" });
+      }
+      const fields = [ctx.body, ctx.query].flatMap((part) => Object.entries(part ?? {}));
+      for (const [field, value] of fields) {
+        if (typeof value === "string" && !/password/i.test(field) && hasNullCharacter(value)) {
+          throw new APIError("UNPROCESSABLE_ENTITY", { message: "Text cannot contain null characters" });
+        }
+      }
+    }),
+  },
+
   user: {
     additionalFields: {
-      defaultCurrency: { type: "string", defaultValue: "USD", input: true },
-      locale: { type: "string", defaultValue: "en", input: true },
-      timezone: { type: "string", defaultValue: "UTC", input: true },
+      defaultCurrency: {
+        type: "string",
+        defaultValue: "USD",
+        input: true,
+        // What the column holds. Checking that it is a real currency is #21.
+        validator: { input: z.string().max(3, "A currency code has three letters") },
+      },
+      locale: { type: "string", defaultValue: "en", input: true, validator: { input: z.string() } },
+      timezone: { type: "string", defaultValue: "UTC", input: true, validator: { input: z.string() } },
     },
   },
 });

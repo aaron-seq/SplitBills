@@ -16,7 +16,7 @@ import { assertMembersInGroup, requireMembership } from "../lib/access.ts";
 import { conflict, invalid, isUniqueViolation } from "../lib/errors.ts";
 import { money } from "../lib/json.ts";
 import { currentUser, type AppEnv } from "../lib/session.ts";
-import { validate } from "../lib/validate.ts";
+import { isoDate, text, validate } from "../lib/validate.ts";
 
 const recordSettlementSchema = z
   .object({
@@ -24,12 +24,9 @@ const recordSettlementSchema = z
     toMemberId: z.string().uuid(),
     amount: z.string().regex(/^\d{1,15}(\.\d{1,4})?$/, "Settlement amount must be positive"),
     currency: z.string().length(3).regex(/^[A-Za-z]{3}$/),
-    method: z.string().max(40).optional(),
-    notes: z.string().max(2000).optional(),
-    settledAt: z.iso
-      .datetime({ offset: true })
-      .transform((s) => new Date(s))
-      .optional(),
+    method: text(0, 40).optional(),
+    notes: text(0, 2000).optional(),
+    settledAt: isoDate.optional(),
     idempotencyKey: z.string().uuid().optional(),
   })
   .strict();

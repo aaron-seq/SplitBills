@@ -59,6 +59,10 @@ fields are rejected rather than ignored. Domain errors thrown by
 `@splitbills/core` are already mapped to 422 by the global error handler — let
 them propagate rather than catching and rewrapping.
 
+Use `text` and `isoDate` from `lib/validate.ts` for free text and dates. JSON can
+carry a null character and a year 0000 date, but Postgres cannot store them, so
+without those checks they become a 500 at insert.
+
 ## Reads
 
 Every read filters `isNull(deletedAt)`.
