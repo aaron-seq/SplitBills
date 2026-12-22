@@ -22,10 +22,10 @@ export function Amount({
 
   const color =
     resolved === "credit"
-      ? "text-[--color-credit]"
+      ? "text-(--color-credit)"
       : resolved === "debit"
-        ? "text-[--color-debit]"
-        : "text-[--color-text]";
+        ? "text-(--color-debit)"
+        : "text-(--color-text)";
 
   // The sign is carried by colour and by the words around it, so the minus
   // glyph would be redundant noise in a balance column.
@@ -33,7 +33,7 @@ export function Amount({
 
   return (
     <span className={`tabular ${color} ${className}`}>
-      <span className="text-[--color-faint] mr-1 text-[0.85em]">{currency}</span>
+      <span className="text-(--color-faint) mr-1 text-[0.85em]">{currency}</span>
       {display}
     </span>
   );
