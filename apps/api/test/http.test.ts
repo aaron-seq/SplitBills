@@ -12,7 +12,17 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 
-import { and, categories, db, eq, expenses, groupMembers, pool, settlements } from "@splitbills/db";
+import {
+  and,
+  categories,
+  db,
+  eq,
+  expenses,
+  expenseVersions,
+  groupMembers,
+  pool,
+  settlements,
+} from "@splitbills/db";
 
 import { createApp } from "../src/app.ts";
 
@@ -317,7 +327,13 @@ describe("input errors are 4xx, not 500", () => {
   });
 
   test("limit and cursor are validated instead of reaching SQL", async () => {
-    for (const q of ["limit=abc", "limit=-5", "limit=0", "limit=101", "cursor=garbage"]) {
+    for (const q of [
+      "limit=abc",
+      "limit=-5",
+      "limit=0",
+      "limit=101",
+      "cursor=garbage",
+    ]) {
       const res = await call("GET", `/api/groups/${groupA}/expenses?${q}`, owner.cookie);
       assert.equal(res.status, 422, q);
       assert.equal(res.body.error, "Validation failed", q);
@@ -532,5 +548,27 @@ describe("settlements", () => {
       .where(eq(settlements.id, first.body.settlement.id));
     const again = await recordSettlement(owner.cookie, groupA, { idempotencyKey: key });
     assert.equal(again.status, 409);
+  });
+});
+
+describe("deleting an expense", () => {
+  test("parallel deletes of one expense give one 200 and 404s, never a 500", async () => {
+    for (let trial = 0; trial < 10; trial++) {
+      const created = await createExpense(owner.cookie, groupA, ownerSeatA);
+      assert.equal(created.status, 201);
+      const id = created.body.expense.id;
+      const results = await Promise.all(
+        Array.from({ length: 3 }, () =>
+          call("DELETE", `/api/groups/${groupA}/expenses/${id}`, owner.cookie),
+        ),
+      );
+      const statuses = results.map((r) => r.status).sort();
+      assert.deepEqual(statuses, [200, 404, 404], `trial ${trial}`);
+      const versions = await db
+        .select({ id: expenseVersions.id })
+        .from(expenseVersions)
+        .where(eq(expenseVersions.expenseId, id));
+      assert.equal(versions.length, 1, "one deletion snapshot");
+    }
   });
 });
