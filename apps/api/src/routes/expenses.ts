@@ -50,7 +50,9 @@ const createExpenseSchema = z
         }),
       )
       .min(1, "At least one participant is required")
-      .max(100),
+      // Not 100: a group starts with up to 101 seats and can grow, and an
+      // expense may be shared by all of them.
+      .max(1000),
     /** Client-generated UUID; makes a retried create return the original expense. */
     idempotencyKey: z.string().uuid().optional(),
   })
@@ -80,7 +82,12 @@ const createExpenseSchema = z
 const listQuerySchema = z.object({
   /** The id of the last expense on the previous page, as nextCursor gave it. */
   cursor: z.uuid().optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
+  // A string, not coercion: Number("") is 0 and Number("1e2") is 100.
+  limit: z
+    .string()
+    .regex(/^([1-9]\d?|100)$/, "Expense limit must be an integer from 1 to 100")
+    .default("50")
+    .transform(Number),
 });
 
 export const expenseRoutes = new Hono<AppEnv>()
@@ -192,7 +199,7 @@ export const expenseRoutes = new Hono<AppEnv>()
         },
         shares: expense.shares.map((s) => ({
           memberId: s.userId,
-          ...money(s.amount, currency),
+          ...money(s.amount, expense.currency),
         })),
       },
       201,
@@ -272,7 +279,10 @@ export const expenseRoutes = new Hono<AppEnv>()
 function parseSplitValue(value: string, method: string, currency: string): bigint {
   switch (method) {
     case "SHARES":
-      if (!/^\d+$/.test(value)) throw invalid("Share count must be a whole number");
+      // Eighteen digits keeps the stored input inside a 64-bit column.
+      if (!/^\d{1,18}$/.test(value)) {
+        throw invalid("Share count must be a whole number of at most 18 digits");
+      }
       return BigInt(value);
     case "PERCENTAGE": {
       // "33.33" -> 3333 basis points. Two decimal places, same as the UI allows.

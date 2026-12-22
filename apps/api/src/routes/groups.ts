@@ -1,3 +1,4 @@
+import { exponentOf } from "@splitbills/core";
 import {
   activityLog,
   and,
@@ -121,7 +122,7 @@ export const groupRoutes = new Hono<AppEnv>()
   .get("/:groupId", async (c) => {
     const user = currentUser(c);
     const groupId = c.req.param("groupId");
-    await requireMembership(groupId, user.id, "VIEWER");
+    const { role: viewerRole } = await requireMembership(groupId, user.id, "VIEWER");
 
     const [group] = await db
       .select()
@@ -143,6 +144,9 @@ export const groupRoutes = new Hono<AppEnv>()
 
     return c.json({
       group,
+      viewerRole,
+      // The browser has no money engine; this lets it hint the right decimals.
+      currencyExponent: exponentOf(group.defaultCurrency),
       members: members.map((m) => ({ ...m, placeholder: m.userId === null })),
     });
   })

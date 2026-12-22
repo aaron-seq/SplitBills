@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { csrf } from "hono/csrf";
 import { logger } from "hono/logger";
@@ -28,6 +29,14 @@ export function createApp() {
       allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     }),
   );
+  app.use(
+    "/api/*",
+    bodyLimit({
+      maxSize: 1024 * 1024,
+      onError: (c) =>
+        c.json({ error: "Request body too large", status: 413 }, 413),
+    }),
+  );
   // Session cookies are same-site, so a cross-origin form post is always forged.
   app.use("*", csrf({ origin: env.WEB_ORIGIN }));
 
@@ -55,6 +64,3 @@ export function createApp() {
 
   return app;
 }
-
-/** Exported for Hono's RPC client, which gives the web app typed fetches. */
-export type AppType = ReturnType<typeof createApp>;

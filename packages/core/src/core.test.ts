@@ -24,6 +24,9 @@ import {
 // money
 // ---------------------------------------------------------------------------
 
+/** PostgreSQL bigint, which stores every amount. */
+const INT8_MAX = 2n ** 63n - 1n;
+
 test("exponentOf knows non-decimal currencies", () => {
   assert.equal(exponentOf("USD"), 2);
   assert.equal(exponentOf("qar"), 2);
@@ -55,6 +58,13 @@ test("parseAmount survives amounts beyond float precision", () => {
   // 2^53 cents would be lossy as a JS number; bigint holds it exactly.
   const huge = "90071992547409.91";
   assert.equal(formatAmount(parseAmount(huge, "USD"), "USD"), huge);
+});
+
+test("parseAmount rejects amounts beyond the ledger's 64-bit range", () => {
+  // CLF has four decimals, so this is exactly 2^63 - 1 minor units.
+  assert.equal(parseAmount("922337203685477.5807", "CLF"), INT8_MAX);
+  assert.throws(() => parseAmount("922337203685477.5808", "CLF"), MoneyError);
+  assert.throws(() => parseAmount("-999999999999999.9999", "CLF"), MoneyError);
 });
 
 test("formatAmount round-trips parseAmount", () => {
@@ -214,12 +224,29 @@ test("computeSplit rejects empty and duplicate participants", () => {
   assert.throws(() => computeSplit(100n, "EQUAL", people("a", "a")), SplitError);
 });
 
+test("computeSplit rejects a share beyond the ledger's 64-bit range", () => {
+  // Both adjustments fit; the first share is one minor unit past them.
+  assert.throws(
+    () =>
+      computeSplit(1n, "ADJUSTMENT", [
+        { userId: "a", adjustment: INT8_MAX },
+        { userId: "b", adjustment: -INT8_MAX },
+      ]),
+    SplitError,
+  );
+});
+
 test("payers must cover the total", () => {
   assert.doesNotThrow(() =>
     assertPayersCoverTotal([{ userId: "a", amount: 600n }, { userId: "b", amount: 400n }], 1000n),
   );
   assert.throws(() => assertPayersCoverTotal([{ userId: "a", amount: 900n }], 1000n), SplitError);
   assert.throws(() => assertPayersCoverTotal([], 1000n), SplitError);
+  assert.throws(
+    () =>
+      assertPayersCoverTotal([{ userId: "a", amount: 500n }, { userId: "a", amount: 500n }], 1000n),
+    SplitError,
+  );
 });
 
 // ---------------------------------------------------------------------------

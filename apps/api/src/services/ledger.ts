@@ -1,5 +1,4 @@
 import {
-  expenseEntries,
   netBalances,
   settlementEntries,
   simplifyDebts,
@@ -18,6 +17,7 @@ import {
   groups,
   isNull,
   settlements,
+  type Database,
 } from "@splitbills/db";
 
 import { notFound } from "../lib/errors.ts";
@@ -45,53 +45,66 @@ export interface GroupBalances {
  * This recomputes from scratch on each call rather than maintaining a running
  * total. That is deliberate: a cached balance that disagrees with the rows
  * behind it is the single worst bug this class of app can have, and there is no
- * way to notice it without recomputing anyway. The read is two indexed queries
- * over one group.
+ * way to notice it without recomputing anyway. All reads share a snapshot so a
+ * concurrent expense write cannot mix payer and share rows from different states.
  *
- * ponytail: O(expenses in group) per read. Groups run to hundreds of expenses,
- * not millions, so this is milliseconds. When a group gets big enough to feel
- * it, add a `group_balance_snapshots` row written in the same transaction as
+ * ponytail: O(expenses in group) per read. If measured read latency becomes a
+ * problem, add a `group_balance_snapshots` row written in the same transaction as
  * each expense and fold only the entries newer than the snapshot — same
  * function, smaller input. Do not add a cache before that point.
  */
-export async function computeGroupBalances(groupId: string): Promise<GroupBalances> {
-  const [group] = await db
-    .select({ id: groups.id, simplifyDebts: groups.simplifyDebts })
-    .from(groups)
-    .where(and(eq(groups.id, groupId), isNull(groups.deletedAt)))
-    .limit(1);
-  if (!group) throw notFound("Group");
+export async function computeGroupBalances(
+  groupId: string,
+): Promise<GroupBalances> {
+  return db.transaction(
+    async (tx) => {
+      const [group] = await tx
+        .select({ id: groups.id, simplifyDebts: groups.simplifyDebts })
+        .from(groups)
+        .where(and(eq(groups.id, groupId), isNull(groups.deletedAt)))
+        .limit(1);
+      if (!group) throw notFound("Group");
 
-  const members = await db
-    .select({
-      memberId: groupMembers.id,
-      displayName: groupMembers.displayName,
-      userId: groupMembers.userId,
-    })
-    .from(groupMembers)
-    .where(and(eq(groupMembers.groupId, groupId), isNull(groupMembers.deletedAt)));
+      const members = await tx
+        .select({
+          memberId: groupMembers.id,
+          displayName: groupMembers.displayName,
+          userId: groupMembers.userId,
+        })
+        .from(groupMembers)
+        .where(
+          and(
+            eq(groupMembers.groupId, groupId),
+            isNull(groupMembers.deletedAt),
+          ),
+        );
 
-  const entries = await ledgerEntriesForGroup(groupId);
-  const balances = netBalances(entries);
+      const entries = await readLedgerEntries(groupId, tx);
+      const balances = netBalances(entries);
 
-  return {
-    groupId,
-    simplifyDebts: group.simplifyDebts,
-    members: members.map((m) => ({ ...m, placeholder: m.userId === null })),
-    balances,
-    transfers: simplifyDebts(balances),
-  };
+      return {
+        groupId,
+        simplifyDebts: group.simplifyDebts,
+        members: members.map((m) => ({ ...m, placeholder: m.userId === null })),
+        balances,
+        transfers: simplifyDebts(balances),
+      };
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
 }
 
 /**
  * Build the ledger for a group.
  *
- * Soft-deleted expenses are excluded here and nowhere else, so a deleted
- * expense stops affecting balances the instant it is deleted without any
- * compensating entry.
+ * Exclude expenses deleted in this snapshot. A later computation observes
+ * committed deletions without needing a compensating entry.
  */
-export async function ledgerEntriesForGroup(groupId: string): Promise<LedgerEntry[]> {
-  const rows = await db
+async function readLedgerEntries(
+  groupId: string,
+  connection: Pick<Database, "select">,
+): Promise<LedgerEntry[]> {
+  const rows = await connection
     .select({
       expenseId: expenses.id,
       currency: expenses.currency,
@@ -102,7 +115,7 @@ export async function ledgerEntriesForGroup(groupId: string): Promise<LedgerEntr
     .innerJoin(expensePayers, eq(expensePayers.expenseId, expenses.id))
     .where(and(eq(expenses.groupId, groupId), isNull(expenses.deletedAt)));
 
-  const shareRows = await db
+  const shareRows = await connection
     .select({
       expenseId: expenses.id,
       currency: expenses.currency,
@@ -130,7 +143,7 @@ export async function ledgerEntriesForGroup(groupId: string): Promise<LedgerEntr
     });
   }
 
-  const settlementRows = await db
+  const settlementRows = await connection
     .select({
       fromMemberId: settlements.fromMemberId,
       toMemberId: settlements.toMemberId,
@@ -138,16 +151,20 @@ export async function ledgerEntriesForGroup(groupId: string): Promise<LedgerEntr
       currency: settlements.currency,
     })
     .from(settlements)
-    .where(and(eq(settlements.groupId, groupId), isNull(settlements.deletedAt)));
+    .where(
+      and(eq(settlements.groupId, groupId), isNull(settlements.deletedAt)),
+    );
 
   for (const s of settlementRows) {
     entries.push(
-      ...settlementEntries(s.currency.trim(), s.fromMemberId, s.toMemberId, s.amount),
+      ...settlementEntries(
+        s.currency.trim(),
+        s.fromMemberId,
+        s.toMemberId,
+        s.amount,
+      ),
     );
   }
 
   return entries;
 }
-
-/** Re-export so callers building previews do not reach into @splitbills/core directly. */
-export { expenseEntries, netBalances, simplifyDebts };
