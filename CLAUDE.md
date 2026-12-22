@@ -11,9 +11,10 @@ First-time setup (`.env`, auth secret, database, schema) is the
 pnpm db:push                  # apply schema (dev)
 pnpm dev                      # web :3000, api :3001
 
-pnpm check                    # typecheck + test (no linter yet) — run before saying done
+pnpm check                    # typecheck + test + lint — run before saying done
 pnpm --filter @splitbills/core test      # money engine tests (fast, no DB)
 pnpm --filter @splitbills/api test:http  # API request tests (needs the dev database)
+pnpm test:integration                    # all API database tests, on a throwaway database
 ```
 
 Node 22.18+ is required: the core package's tests are plain `node --test` over
