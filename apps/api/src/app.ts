@@ -7,6 +7,7 @@ import { secureHeaders } from "hono/secure-headers";
 
 import { auth } from "./auth.ts";
 import { env, features } from "./env.ts";
+import { withClientAddress } from "./lib/client-address.ts";
 import { errorHandler } from "./lib/errors.ts";
 import { requireAuth, withSession, type AppEnv } from "./lib/session.ts";
 import { expenseRoutes } from "./routes/expenses.ts";
@@ -49,7 +50,9 @@ export function createApp() {
   );
 
   // Better Auth owns every /api/auth/* path: sign-in, callbacks, sessions.
-  app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+  app.on(["GET", "POST"], "/api/auth/*", (c) =>
+    auth.handler(withClientAddress(c.req.raw, c.env)),
+  );
 
   app.use("/api/*", withSession);
 

@@ -48,7 +48,7 @@ try {
     WEB_ORIGIN: "http://localhost:3000",
   });
   const code = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["--test", "--test-concurrency=1", "apps/api/test/integration.test.ts", "apps/api/test/http.test.ts"], {
+    const child = spawn(process.execPath, ["--test", "--test-concurrency=1", "apps/api/test/integration.test.ts", "apps/api/test/http.test.ts", "apps/api/test/rate-limit.test.ts"], {
       cwd: fileURLToPath(new URL("../../../", import.meta.url)),
       env: childEnv,
       stdio: "inherit",

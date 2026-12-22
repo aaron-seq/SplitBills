@@ -285,6 +285,9 @@ Enforced today:
   the expense and settlement bodies; path ids are checked as UUIDs (404 if not).
 - `secureHeaders`, CORS pinned to `WEB_ORIGIN`, CSRF origin check.
 - Session cookies via Better Auth; no tokens in `localStorage`.
+- Sign-in and sign-up limited per visitor address, in memory (three attempts per
+  ten seconds). The address comes from the socket, or from a proxy the
+  self-hoster has named.
 - Env validated by Zod at boot — the process refuses to start misconfigured.
 - Internal error messages never reach clients; unknown errors log and return 500.
 - API request bodies are limited to 1 MiB.
@@ -293,8 +296,9 @@ Enforced today:
 - Soft deletes.
 
 Planned: an append-only `audit_logs` (the table exists; nothing writes it yet),
-rate limiting (Redis), signed URLs for attachments, encryption at rest for
-receipts, 2FA/passkeys, GDPR export and delete.
+rate limiting for the other routes and a limit per account (Redis), signed URLs
+for attachments, encryption at rest for receipts, 2FA/passkeys, GDPR export and
+delete.
 
 ---
 

@@ -49,13 +49,21 @@ async function call(method: string, path: string, cookie?: string, body?: unknow
   return { status: res.status, body: parsed };
 }
 
+let visitors = 0;
+
 async function signUp(label: string): Promise<{ cookie: string; userId: string }> {
   const email = `${label}-${randomUUID()}@example.test`;
-  const res = await app.request("/api/auth/sign-up/email", {
-    method: "POST",
-    headers: { origin: ORIGIN, "content-type": "application/json" },
-    body: JSON.stringify({ email, password: "correct-horse-battery-staple", name: label }),
-  });
+  // Sign-ups are limited per address, so each person here gets their own.
+  const remoteAddress = `198.51.100.${++visitors}`;
+  const res = await app.request(
+    "/api/auth/sign-up/email",
+    {
+      method: "POST",
+      headers: { origin: ORIGIN, "content-type": "application/json" },
+      body: JSON.stringify({ email, password: "correct-horse-battery-staple", name: label }),
+    },
+    { incoming: { socket: { remoteAddress } } },
+  );
   assert.equal(res.status, 200, `sign-up for ${label} should succeed`);
   const body = (await res.json()) as { user: { id: string } };
   const cookie = res.headers

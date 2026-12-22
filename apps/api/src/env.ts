@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 import { z } from "zod";
 
 /** Secrets that have appeared in this repository (or its history) and so are public. */
@@ -5,6 +7,20 @@ const KNOWN_PLACEHOLDER_SECRETS = new Set([
   "replace-me-with-32-bytes-of-random",
   "ci-only-secret-not-used-anywhere-else-0123456789",
 ]);
+
+/**
+ * "10.0.0.5" or "10.0.0.0/8". A /0 would trust every visitor to name their own
+ * address. Better Auth skips zones (fe80::1%eth0) and ranges of IPv4-mapped
+ * addresses with only a log line, so those are refused here too.
+ */
+function isAddressOrRange(entry: string): boolean {
+  const [address = "", prefix, ...rest] = entry.split("/");
+  const family = isIP(address);
+  if (family === 0 || address.includes("%") || rest.length > 0) return false;
+  if (prefix === undefined) return true;
+  if (family === 6 && address.includes(".")) return false;
+  return /^\d{1,3}$/.test(prefix) && Number(prefix) > 0 && Number(prefix) <= (family === 4 ? 32 : 128);
+}
 
 /**
  * Fail at boot, not at the first request that happens to need a missing key.
@@ -27,6 +43,22 @@ const schema = z.object({
   BETTER_AUTH_URL: z.string().url(),
   WEB_ORIGIN: z.string().url(),
 
+  /** Proxies whose x-forwarded-for entries count. Everyone else's are ignored. */
+  TRUSTED_PROXIES: z
+    .string()
+    .default("")
+    .transform((v) => v.split(",").map((entry) => entry.trim()).filter(Boolean))
+    .refine((entries) => entries.every(isAddressOrRange), {
+      message: "TRUSTED_PROXIES must be IP addresses or ranges like 10.0.0.0/8, separated by commas",
+    }),
+  /** For hosts that overwrite one header with the visitor's address. Believed on every request. */
+  CLIENT_IP_HEADER: z
+    .string()
+    .regex(/^[A-Za-z0-9-]*$/, "CLIENT_IP_HEADER must be a header name")
+    // Proxies add to that one rather than overwrite it, so it holds a list.
+    .refine((v) => v.toLowerCase() !== "x-forwarded-for", "For x-forwarded-for, set TRUSTED_PROXIES instead")
+    .optional(),
+
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
   GITHUB_CLIENT_ID: z.string().optional(),
@@ -44,6 +76,9 @@ const schema = z.object({
   SMTP_URL: z.string().optional(),
 
   SENTRY_DSN: z.string().optional(),
+}).refine((v) => !(v.CLIENT_IP_HEADER && v.TRUSTED_PROXIES.length > 0), {
+  path: ["CLIENT_IP_HEADER"],
+  message: "Set CLIENT_IP_HEADER or TRUSTED_PROXIES, not both",
 });
 
 const parsed = schema.safeParse(process.env);
