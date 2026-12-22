@@ -60,9 +60,11 @@ them propagate rather than catching and rewrapping.
 
 Every read filters `isNull(deletedAt)`.
 
-Lists use cursor pagination on a timestamp, not offset — offset pagination
-drifts when rows are inserted mid-scroll, which is what an active group does.
-Return `nextCursor: null` when exhausted.
+Lists use keyset pagination, not offset — offset pagination drifts when rows
+are inserted mid-scroll, which is what an active group does. Order by the
+timestamp and then the id, and compare both in SQL, because timestamps tie.
+Make the cursor the last row's id and let Postgres read its timestamp, since a
+JavaScript Date drops microseconds. Return `nextCursor: null` when exhausted.
 
 ## Wiring up
 
