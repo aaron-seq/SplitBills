@@ -30,15 +30,21 @@ function cannotViewGroup(error: unknown) {
   return error instanceof ApiError && [401, 403, 404].includes(error.status);
 }
 
+/** A 4xx was refused. Anything else may have been saved before the reply was lost. */
+function mayHaveSaved(error: Error) {
+  return !(error instanceof ApiError && error.status < 500);
+}
+
 /**
  * A POST that failed here may still have committed, so sending the same body
  * again reuses its key and the server answers with the original row. The key is
  * dropped once it is spent: on success, or on a 409, which would otherwise
  * repeat forever (say, after deleting the row that the lost response created).
  */
-function useRetrySafePost(
-  post: (body: object) => Promise<unknown>,
-  onSuccess: () => Promise<unknown>,
+function useRetrySafePost<T>(
+  post: (body: object) => Promise<T>,
+  refresh: () => Promise<unknown>,
+  onSuccess?: () => void,
 ) {
   // Per body, not just the last one: another request can come between a failure
   // and its retry.
@@ -55,6 +61,9 @@ function useRetrySafePost(
       if (!error || (error instanceof ApiError && error.status === 409)) {
         keys.current.delete(JSON.stringify(body));
       }
+      // On failure too: an edited retry gets a new key, so a row that was saved
+      // has to be on screen before the form can be sent again.
+      return refresh();
     },
   });
 }
@@ -181,7 +190,9 @@ export default function GroupPage({ params }: { params: Promise<{ groupId: strin
                         currency: t.currency,
                       })
                     }
-                    disabled={settle.isPending}
+                    // A balance that has not reloaded may still suggest a payment
+                    // that is already recorded, and nothing here can undo one.
+                    disabled={settle.isPending || balances.isFetching || balances.isError}
                     className="border-(--color-line-bright) hover:border-(--color-brass) hover:text-(--color-brass) rounded-(--radius-sm) border px-2 py-1 text-xs transition-colors disabled:opacity-40"
                   >
                     Record
@@ -214,7 +225,8 @@ export default function GroupPage({ params }: { params: Promise<{ groupId: strin
           exponent={group.data.currencyExponent}
           members={members}
           addingMember={addingMember}
-          onAdded={refresh}
+          shownExpenseIds={expenseRows.map((e) => e.id)}
+          refresh={refresh}
         />
       )}
 
@@ -333,6 +345,9 @@ function AddMember({ groupId }: { groupId: string }) {
       setName("");
       void queryClient.invalidateQueries({ queryKey, exact: true });
     },
+    // ponytail: shows a member whose reply was lost, but cannot stop a repeat.
+    // An idempotency key on the endpoint would, and needs a schema column.
+    onError: () => queryClient.invalidateQueries({ queryKey: ["group", groupId], exact: true }),
   });
 
   return (
@@ -378,7 +393,9 @@ function AddMember({ groupId }: { groupId: string }) {
       )}
       {add.error && (
         <p role="alert" className="text-(--color-debit) mt-2 text-sm">
-          Could not add member. {add.error.message}
+          {mayHaveSaved(add.error)
+            ? "No reply from the server, so this person may already be added. Check the names under Shared by before trying again."
+            : `Could not add member. ${add.error.message}`}
         </p>
       )}
       <p role="status" className="text-(--color-muted) mt-2 text-sm">
@@ -398,30 +415,35 @@ function AddExpense({
   exponent,
   members,
   addingMember,
-  onAdded,
+  shownExpenseIds,
+  refresh,
 }: {
   groupId: string;
   currency: string;
   exponent: number;
   members: { id: string; displayName: string }[];
   addingMember: boolean;
-  onAdded: () => Promise<unknown>;
+  shownExpenseIds: string[];
+  refresh: () => Promise<unknown>;
 }) {
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [payerId, setPayerId] = useState("");
   // Track who is left out, not who is in, so members added later are included.
   const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
+  // The server answered with a row already on screen: the key of an earlier lost
+  // reply was reused. Say so, or a real second expense would vanish silently.
+  const [alreadySaved, setAlreadySaved] = useState(false);
   const selectedPayer = payerId || members[0]?.id || "";
   const participants = members.filter((member) => !excluded.has(member.id));
 
   const add = useRetrySafePost(
     (body) => createExpense(groupId, body),
+    refresh,
     () => {
       setDescription("");
       setAmount("");
       setExcluded(new Set());
-      return onAdded();
     },
   );
 
@@ -435,14 +457,19 @@ function AddExpense({
         onSubmit={(e) => {
           e.preventDefault();
           if (addingMember || add.isPending || participants.length === 0) return;
-          add.mutate({
-            description,
-            amount,
-            currency,
-            splitMethod: "EQUAL",
-            payers: [{ memberId: selectedPayer, amount }],
-            participants: participants.map((member) => ({ memberId: member.id })),
-          });
+          add.mutate(
+            {
+              description,
+              amount,
+              currency,
+              splitMethod: "EQUAL",
+              payers: [{ memberId: selectedPayer, amount }],
+              participants: participants.map((member) => ({ memberId: member.id })),
+            },
+            // The ids shown at submit: a list that reloads before a slow reply
+            // would already hold a genuinely new row.
+            { onSuccess: ({ expense }) => setAlreadySaved(shownExpenseIds.includes(expense.id)) },
+          );
         }}
       >
         <input
@@ -504,7 +531,15 @@ function AddExpense({
 
       {add.error && (
         <p role="alert" className="text-(--color-debit) mt-2 text-sm">
-          {(add.error as Error).message}
+          {mayHaveSaved(add.error)
+            ? "No reply from the server, so this expense may already be saved. Check the list below before changing it and trying again."
+            : add.error.message}
+        </p>
+      )}
+      {add.isSuccess && alreadySaved && (
+        <p role="status" className="text-(--color-muted) mt-2 text-sm">
+          This expense was already saved, so it was not added twice. If this is another one, add it
+          again.
         </p>
       )}
       {participants.length === 0 ? (
