@@ -15,6 +15,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -32,14 +33,8 @@ jobs:
       - name: Dependency audit
         run: pnpm audit --audit-level=high
 
-      # Run the money engine first and on its own. It needs no database and
-      # takes about a second, so a break there fails the run before anything
-      # slower gets a chance to.
-      - name: Money engine
-        run: pnpm --filter @splitbills/core test
-
-      - name: Typecheck
-        run: pnpm turbo typecheck
+      - name: Types, tests and lint
+        run: pnpm check
 
       - name: Build
         run: pnpm turbo build
@@ -48,6 +43,7 @@ jobs:
 
   schema:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -94,3 +90,10 @@ jobs:
           DATABASE_URL: postgresql://splitbills:splitbills@localhost:5432/splitbills
           BETTER_AUTH_URL: http://localhost:3001
           WEB_ORIGIN: http://localhost:3000
+
+      # The same requests plus races and rollback, on a throwaway
+      # database built from the checked-in migration rather than from db:push.
+      - name: PostgreSQL API integration
+        run: pnpm test:integration
+        env:
+          TEST_DATABASE_URL: postgresql://splitbills:splitbills@localhost:5432/splitbills
