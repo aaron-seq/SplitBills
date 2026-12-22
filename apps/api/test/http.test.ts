@@ -12,7 +12,18 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 
-import { and, categories, db, eq, expenses, groupMembers, pool, settlements } from "@splitbills/db";
+import {
+  and,
+  categories,
+  db,
+  eq,
+  expenses,
+  expenseVersions,
+  groupMembers,
+  pool,
+  settlements,
+  sql,
+} from "@splitbills/db";
 
 import { createApp } from "../src/app.ts";
 
@@ -317,7 +328,14 @@ describe("input errors are 4xx, not 500", () => {
   });
 
   test("limit and cursor are validated instead of reaching SQL", async () => {
-    for (const q of ["limit=abc", "limit=-5", "limit=0", "limit=101", "cursor=garbage"]) {
+    for (const q of [
+      "limit=abc",
+      "limit=-5",
+      "limit=0",
+      "limit=101",
+      "cursor=garbage",
+      "cursor=2026-01-01T00:00:00Z",
+    ]) {
       const res = await call("GET", `/api/groups/${groupA}/expenses?${q}`, owner.cookie);
       assert.equal(res.status, 422, q);
       assert.equal(res.body.error, "Validation failed", q);
@@ -532,5 +550,123 @@ describe("settlements", () => {
       .where(eq(settlements.id, first.body.settlement.id));
     const again = await recordSettlement(owner.cookie, groupA, { idempotencyKey: key });
     assert.equal(again.status, 409);
+  });
+});
+
+describe("deleting an expense", () => {
+  test("parallel deletes of one expense give one 200 and 404s, never a 500", async () => {
+    for (let trial = 0; trial < 10; trial++) {
+      const created = await createExpense(owner.cookie, groupA, ownerSeatA);
+      assert.equal(created.status, 201);
+      const id = created.body.expense.id;
+      const results = await Promise.all(
+        Array.from({ length: 3 }, () =>
+          call("DELETE", `/api/groups/${groupA}/expenses/${id}`, owner.cookie),
+        ),
+      );
+      const statuses = results.map((r) => r.status).sort();
+      assert.deepEqual(statuses, [200, 404, 404], `trial ${trial}`);
+      const versions = await db
+        .select({ id: expenseVersions.id })
+        .from(expenseVersions)
+        .where(eq(expenseVersions.expenseId, id));
+      assert.equal(versions.length, 1, "one deletion snapshot");
+    }
+  });
+});
+
+describe("paging through expenses", () => {
+  async function freshGroup() {
+    const g = await call("POST", "/api/groups", owner.cookie, { name: "Paging" });
+    assert.equal(g.status, 201);
+    const detail = await call("GET", `/api/groups/${g.body.group.id}`, owner.cookie);
+    return { groupId: g.body.group.id as string, seat: detail.body.members[0].id as string };
+  }
+
+  async function pageAll(groupId: string, limit: number) {
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 50; i++) {
+      const q: string = cursor ? `limit=${limit}&cursor=${encodeURIComponent(cursor)}` : `limit=${limit}`;
+      const res = await call("GET", `/api/groups/${groupId}/expenses?${q}`, owner.cookie);
+      assert.equal(res.status, 200, q);
+      seen.push(...res.body.expenses.map((e: any) => e.id));
+      cursor = res.body.nextCursor;
+      if (!cursor) return seen;
+    }
+    throw new Error("paging did not end");
+  }
+
+  test("expenses that share a spentAt are all listed once across pages", async () => {
+    const { groupId, seat } = await freshGroup();
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const r = await createExpense(owner.cookie, groupId, seat, {
+        spentAt: "2026-06-01T12:00:00Z",
+      });
+      assert.equal(r.status, 201);
+      ids.push(r.body.expense.id);
+    }
+    const later = await createExpense(owner.cookie, groupId, seat, { spentAt: "2026-06-02T12:00:00Z" });
+    const earlier = await createExpense(owner.cookie, groupId, seat, { spentAt: "2026-05-31T12:00:00Z" });
+    ids.push(later.body.expense.id, earlier.body.expense.id);
+
+    for (const limit of [1, 2, 3]) {
+      const seen = await pageAll(groupId, limit);
+      assert.equal(seen.length, ids.length, `limit=${limit}`);
+      assert.deepEqual(new Set(seen), new Set(ids), `limit=${limit}`);
+      assert.equal(seen[0], later.body.expense.id, "newest first");
+      assert.equal(seen.at(-1), earlier.body.expense.id, "oldest last");
+    }
+  });
+
+  test("rows inside the same millisecond are not skipped", async () => {
+    const { groupId, seat } = await freshGroup();
+    const ids: string[] = [];
+    for (const micros of ["000123", "000456", "000789"]) {
+      const r = await createExpense(owner.cookie, groupId, seat);
+      assert.equal(r.status, 201);
+      ids.push(r.body.expense.id);
+      await db
+        .update(expenses)
+        .set({ spentAt: sql`${`2026-07-01 00:00:00.${micros}+00`}::timestamptz` })
+        .where(eq(expenses.id, r.body.expense.id));
+    }
+    const seen = await pageAll(groupId, 1);
+    assert.deepEqual(seen, [...ids].reverse());
+  });
+
+  test("deleting the last row of a page does not break the next page", async () => {
+    const { groupId, seat } = await freshGroup();
+    const ids: string[] = [];
+    for (const day of ["03", "02", "01"]) {
+      const r = await createExpense(owner.cookie, groupId, seat, { spentAt: `2026-08-${day}T00:00:00Z` });
+      ids.push(r.body.expense.id);
+    }
+    const first = await call("GET", `/api/groups/${groupId}/expenses?limit=1`, owner.cookie);
+    assert.equal(first.body.nextCursor, ids[0]);
+    const del = await call("DELETE", `/api/groups/${groupId}/expenses/${ids[0]}`, owner.cookie);
+    assert.equal(del.status, 200);
+    const next = await call(
+      "GET",
+      `/api/groups/${groupId}/expenses?limit=5&cursor=${first.body.nextCursor}`,
+      owner.cookie,
+    );
+    assert.equal(next.status, 200);
+    assert.deepEqual(
+      next.body.expenses.map((e: any) => e.id),
+      ids.slice(1),
+    );
+  });
+
+  test("a cursor from another group is rejected", async () => {
+    const other = await createExpense(outsider.cookie, groupB, ownerSeatB);
+    const res = await call(
+      "GET",
+      `/api/groups/${groupA}/expenses?cursor=${other.body.expense.id}`,
+      owner.cookie,
+    );
+    assert.equal(res.status, 422);
+    assert.equal(res.body.error, "Unknown cursor");
   });
 });

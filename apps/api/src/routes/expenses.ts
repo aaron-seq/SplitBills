@@ -9,7 +9,7 @@ import {
   expenseShares,
   groupMembers,
   isNull,
-  lt,
+  sql,
 } from "@splitbills/db";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -78,7 +78,8 @@ const createExpenseSchema = z
   });
 
 const listQuerySchema = z.object({
-  cursor: z.iso.datetime({ offset: true }).optional(),
+  /** The id of the last expense on the previous page, as nextCursor gave it. */
+  cursor: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
@@ -89,9 +90,22 @@ export const expenseRoutes = new Hono<AppEnv>()
     const groupId = c.req.param("groupId");
     await requireMembership(groupId, user.id, "VIEWER");
 
-    // Cursor pagination on spentAt: offset pagination drifts when rows are
-    // inserted mid-scroll, which is exactly what an active group does.
+    // Keyset pagination on (spentAt, id): offset pagination drifts when rows
+    // are inserted mid-scroll, which is exactly what an active group does.
+    // spentAt alone is not unique, so the id breaks ties. The cursor is the
+    // last row's id and Postgres reads its spentAt itself, so microseconds
+    // that a JavaScript Date would drop still count.
     const { cursor, limit } = c.req.valid("query");
+
+    if (cursor) {
+      // Deleted rows still anchor a page, so deleting mid-scroll is fine.
+      const [anchor] = await db
+        .select({ id: expenses.id })
+        .from(expenses)
+        .where(and(eq(expenses.id, cursor), eq(expenses.groupId, groupId)))
+        .limit(1);
+      if (!anchor) throw invalid("Unknown cursor");
+    }
 
     const rows = await db
       .select({
@@ -109,10 +123,14 @@ export const expenseRoutes = new Hono<AppEnv>()
         and(
           eq(expenses.groupId, groupId),
           isNull(expenses.deletedAt),
-          cursor ? lt(expenses.spentAt, new Date(cursor)) : undefined,
+          cursor
+            ? sql`(${expenses.spentAt}, ${expenses.id}) < (
+                select anchor.spent_at, anchor.id from expenses anchor
+                where anchor.id = ${cursor} and anchor.group_id = ${groupId})`
+            : undefined,
         ),
       )
-      .orderBy(desc(expenses.spentAt))
+      .orderBy(desc(expenses.spentAt), desc(expenses.id))
       .limit(limit + 1);
 
     const hasMore = rows.length > limit;
@@ -128,7 +146,7 @@ export const expenseRoutes = new Hono<AppEnv>()
         categoryId: e.categoryId,
         version: e.version,
       })),
-      nextCursor: hasMore ? page[page.length - 1]?.spentAt.toISOString() : null,
+      nextCursor: hasMore ? (page[page.length - 1]?.id ?? null) : null,
     });
   })
 

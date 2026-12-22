@@ -234,13 +234,17 @@ function sameEntries(a: [string, bigint | null][], b: [string, bigint | null][])
  */
 export async function deleteExpense(groupId: string, expenseId: string, actorId: string) {
   return db.transaction(async (tx) => {
+    // Lock the row so parallel deletes queue up. Once the first commits, the
+    // others re-check deletedAt, find nothing and answer 404, instead of all
+    // writing the same version snapshot and failing on its unique index.
     const [expense] = await tx
       .select()
       .from(expenses)
       .where(
         and(eq(expenses.id, expenseId), eq(expenses.groupId, groupId), isNull(expenses.deletedAt)),
       )
-      .limit(1);
+      .limit(1)
+      .for("update");
     if (!expense) throw notFound("Expense");
 
     const payers = await tx.select().from(expensePayers).where(eq(expensePayers.expenseId, expenseId));
