@@ -12,6 +12,24 @@ tests, which need the database from the quick start.
 If it does not pass, the PR is not ready. If a check is failing for a reason
 unrelated to your change, say so in the PR rather than skipping it.
 
+`pnpm check` runs types, core and API smoke tests, and web lint. Run
+`pnpm build` too if you touched `apps/web`.
+
+## Database tests
+
+Set `TEST_DATABASE_URL` in your local environment to a disposable loopback
+PostgreSQL 17 + pgvector server with CREATE DATABASE permission, then run:
+
+```bash
+pnpm test:integration
+```
+
+The runner creates a random `splitbills_test_*` database, applies the checked-in
+migration, runs `integration.test.ts` and `http.test.ts` through the real
+Better Auth and Hono stack, and drops only that database. It never migrates,
+truncates or drops the database you supply. Do not paste connection values,
+cookies or credentials into issues or PRs.
+
 ## The rules that matter
 
 Read the [rules that are not negotiable](CLAUDE.md#rules-that-are-not-negotiable)
@@ -53,4 +71,5 @@ test framework and formats money with no decimal library; that is intentional.
 
 Bug fixes and features on the [roadmap](docs/IMPLEMENTATION_PLAN.md#5-roadmap)
 are welcome without asking. For anything larger, open an issue first — it is
-cheaper than finding out after you have written it.
+cheaper than finding out after you have written it. Handle sensitive findings
+through [SECURITY.md](SECURITY.md), not a public issue or PR.

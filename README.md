@@ -1,10 +1,10 @@
 # SplitBills
 
-Shared expenses, settled in one payment.
+Shared expenses, settled in a few payments.
 
 An open-source, self-hostable expense collaboration platform. Track who paid for
-what, and get the smallest set of payments that squares everyone up — exact to
-the cent, in any currency.
+what, and get a short list of payments that squares everyone up — exact to the
+cent, in any currency. SplitBills records payments; it never moves money.
 
 MIT licensed. No account limits, no ads, no data broker in the middle.
 
@@ -48,14 +48,29 @@ pnpm dev                      # web :3000 · api :3001
 Open http://localhost:3000, create an account, and create a group.
 
 No third-party API keys are needed. `GET /api/health` reports which optional
-integrations (OAuth providers, AI, email) are configured.
+integrations (OAuth providers, AI) have keys set; it does not mean a feature is built.
+
+### Split a bill
+
+1. Open your group. Under **Members**, enter a name and choose **Add member**.
+   Owners and admins can add people by name; they do not need an account.
+2. Enter a description and an amount in the group's currency, choose who paid,
+   and untick anyone under **Shared by** who did not share it. The server splits
+   the amount equally between the people left ticked.
+3. Check **Settle up** for suggested payments. After a payment has happened
+   outside SplitBills, choose **Record** next to its suggestion.
+4. To correct a mistake, choose **Delete** on the expense and confirm. The
+   browser cannot undo a deletion. **Show older expenses** loads earlier history.
 
 ### Tests
 
 ```bash
-pnpm check                                # typecheck + money engine tests, no database
+pnpm check                                # types, tests and lint, no database
 pnpm --filter @splitbills/api test:http   # API request tests against the database above
 ```
+
+`pnpm test:integration` runs those request tests and more on a throwaway
+database; see [database tests](CONTRIBUTING.md#database-tests).
 
 ---
 
@@ -65,25 +80,30 @@ Through the API, the slice runs end to end: sign up → create a group → add
 members (including people who have not signed up) → record an expense → see
 balances → settle up.
 
-The web UI is behind the API. It can sign up, create groups, record equal
-splits in USD, show balances and settle up, but it cannot add members yet, so a
-group created in the UI only ever contains its creator.
+The web UI covers the same journey for the common case: one payer and an equal
+split between the people you choose, in the group's currency. The other split
+methods, multiple payers and expense edits are API-only or not built.
 
 | Area                                     | State                                                          |
 | ---------------------------------------- | -------------------------------------------------------------- |
-| Money engine                             | Done, 30 tests                                                 |
+| Money engine                             | Done, 32 tests                                                 |
 | Splits: all five methods                 | Done in the API — equal, exact, percentage, shares, adjustment |
 | Multiple payers                          | Done in the API                                                |
 | Balances + settle up                     | Done                                                           |
-| Debt simplification                      | Algorithm done (greedy min-cash-flow, per currency); the per-group off switch is ignored, so plans are always simplified (#6) |
+| Debt simplification                      | Algorithm done (greedy min-cash-flow, per currency); the per-group off switch is ignored, so plans are always simplified (#6). Greedy does not guarantee the fewest payments |
 | Auth: email + password                   | Done — Better Auth                                             |
 | Auth: OAuth (Google, GitHub)             | Server side only, when provider keys are set; no sign-in buttons in the UI |
-| Groups + placeholder members             | Done in the API; the UI cannot add members                     |
-| Web UI                                   | Vertical slice — groups, equal-split USD expenses, balances, settle |
+| Groups + placeholder members             | Done — owners and admins add people by name                    |
+| Web UI                                   | Groups, members, equal splits, delete, history, balances, settle |
 | Receipt OCR, AI chat, analytics, exports | Planned — see the [roadmap](docs/IMPLEMENTATION_PLAN.md#5-roadmap) |
 
 Schema for the planned features is already in place, so those land as handlers
 rather than migrations.
+
+Expense lists return `nextCursor`, the last expense's id; pass it back as `cursor`. `limit` is
+1–100 and defaults to 50. Invalid bodies and queries, including cursors from
+older versions, return 422. See the
+[compatibility notes](docs/engineering-evidence.md#pagination-and-balance-reads).
 
 ---
 
@@ -151,7 +171,8 @@ touching anything under `packages/core`.
 
 ## License
 
-MIT see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Report security issues through
+[SECURITY.md](SECURITY.md). Maintainer docs are indexed in [docs/](docs/README.md).
 
 SplitBills is an independent project. It is not affiliated with, endorsed by, or
 derived from Splitwise, and contains none of their code, assets, or branding.

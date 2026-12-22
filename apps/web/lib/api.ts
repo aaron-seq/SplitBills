@@ -26,8 +26,19 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { error?: string } | null;
-    throw new ApiError(res.status, body?.error ?? `Request failed with ${res.status}`);
+    const body = (await res.json().catch(() => null)) as {
+      error?: unknown;
+      issues?: { message?: unknown }[];
+    } | null;
+    // Not every failure has our { error: string } shape (proxies, auth routes),
+    // and an object here would render as "[object Object]".
+    const error = typeof body?.error === "string" ? body.error : undefined;
+    const issue = body?.issues?.[0]?.message;
+    const detail = typeof issue === "string" ? issue : undefined;
+    throw new ApiError(
+      res.status,
+      [error, detail].filter(Boolean).join(": ") || `Request failed with ${res.status}`,
+    );
   }
 
   return res.json() as Promise<T>;
@@ -37,22 +48,35 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 // Amounts are always decimal strings paired with a currency code; see
 // apps/api/src/lib/json.ts for why they are never numbers.
 
-export interface Group {
+type GroupRole = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+
+interface Group {
   id: string;
   name: string;
   type: string;
   defaultCurrency: string;
   simplifyDebts: boolean;
+}
+
+interface GroupListEntry extends Group {
   memberId: string;
-  role: string;
+  role: GroupRole;
 }
 
 export interface Member {
   id: string;
   userId: string | null;
   displayName: string;
-  role: string;
+  role: GroupRole;
+  defaultShareWeight: number;
   placeholder: boolean;
+}
+
+export interface GroupDetail {
+  group: Group;
+  viewerRole: GroupRole;
+  currencyExponent: number;
+  members: Member[];
 }
 
 export interface Expense {
@@ -80,13 +104,15 @@ export interface Transfer {
   currency: string;
 }
 
-export const getGroups = () => api<{ groups: Group[] }>("/groups");
+export const getGroups = () => api<{ groups: GroupListEntry[] }>("/groups");
 
-export const getGroup = (id: string) =>
-  api<{ group: Group; members: Member[] }>(`/groups/${id}`);
+export const getGroup = (id: string, signal?: AbortSignal) =>
+  api<GroupDetail>(`/groups/${id}`, { signal });
 
-export const getExpenses = (id: string) =>
-  api<{ expenses: Expense[]; nextCursor: string | null }>(`/groups/${id}/expenses`);
+export const getExpenses = (id: string, cursor?: string) =>
+  api<{ expenses: Expense[]; nextCursor: string | null }>(
+    `/groups/${id}/expenses${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+  );
 
 export const getBalances = (id: string) =>
   api<{
@@ -96,8 +122,17 @@ export const getBalances = (id: string) =>
     transfers: Transfer[];
   }>(`/groups/${id}/balances`);
 
+export const addGroupMember = (groupId: string, displayName: string) =>
+  api<{ member: Omit<Member, "placeholder"> }>(`/groups/${groupId}/members`, {
+    method: "POST",
+    body: JSON.stringify({ displayName }),
+  });
+
 export const createExpense = (groupId: string, body: unknown) =>
   api(`/groups/${groupId}/expenses`, { method: "POST", body: JSON.stringify(body) });
+
+export const deleteExpense = (groupId: string, expenseId: string) =>
+  api<{ deleted: true }>(`/groups/${groupId}/expenses/${expenseId}`, { method: "DELETE" });
 
 export const recordSettlement = (groupId: string, body: unknown) =>
   api(`/groups/${groupId}/settlements`, { method: "POST", body: JSON.stringify(body) });

@@ -20,4 +20,3 @@ export const pool = new Pool({
 export const db = drizzle(pool, { schema, casing: "snake_case" });
 
 export type Database = typeof db;
-export { schema };

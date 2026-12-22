@@ -20,6 +20,13 @@ const EXPONENT_OVERRIDES: Readonly<Record<string, number>> = {
 
 const DEFAULT_EXPONENT = 2;
 
+/**
+ * Every amount is stored in a PostgreSQL bigint (int8). A larger value fails
+ * the insert, so it is refused here instead. The bound is symmetric so that
+ * negating any accepted amount stays in range.
+ */
+export const MAX_MINOR_UNITS = 2n ** 63n - 1n;
+
 export class MoneyError extends Error {
   constructor(message: string) {
     super(message);
@@ -59,6 +66,9 @@ export function parseAmount(input: string, currency: string): bigint {
   }
   const padded = fraction.padEnd(exponent, "0");
   const magnitude = BigInt((whole === "" ? "0" : whole) + padded);
+  if (magnitude > MAX_MINOR_UNITS) {
+    throw new MoneyError(`Amount is too large to record: ${JSON.stringify(input)}`);
+  }
   return sign === "-" ? -magnitude : magnitude;
 }
 

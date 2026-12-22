@@ -4,15 +4,12 @@
   "private": true,
   "type": "module",
   "description": "SplitBills HTTP API (Hono).",
-  "exports": {
-    ".": "./src/index.ts"
-  },
   "scripts": {
     "dev": "node --watch --env-file=../../.env src/index.ts",
     "start": "node --env-file=../../.env src/index.ts",
-    "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "test:http": "node --env-file-if-exists=../../.env --test test/*.test.ts"
+    "test": "node --test test/smoke.test.ts test/env.test.ts test/errors.test.ts",
+    "test:http": "node --env-file-if-exists=../../.env --test test/http.test.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",

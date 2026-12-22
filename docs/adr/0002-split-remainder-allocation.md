@@ -48,8 +48,9 @@ retries safe.
 
 **Bad.** Participants earlier in the list absorb the extra cent slightly more
 often. Over a long-running group this is a rounding bias of at most one cent per
-expense against whoever is listed first. The UI surfaces who absorbed it.
+expense against whoever is listed first. The UI does not show who absorbed it;
+a preview was rejected on 2026-12-05 as not worth share maths in the browser.
 
 **Rejected.** Rotating the tie-break by expense id would spread the bias
 fairly, but it makes the split depend on a value that does not exist until after
-the row is inserted, which breaks the split preview shown before saving.
+the row is inserted, so a split could not be known before saving.

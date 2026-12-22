@@ -1,13 +1,5 @@
 import Link from "next/link";
 
-/**
- * The hero is a worked example, not a value proposition.
- *
- * The single most characteristic thing this product does is collapse a tangle
- * of debts into one payment. Showing that happening — three obligations
- * becoming one line — argues for the product better than any headline about
- * "effortless expense management" could.
- */
 export default function LandingPage() {
   return (
     <main className="mx-auto max-w-3xl px-6 py-20 md:py-32">
@@ -16,12 +8,12 @@ export default function LandingPage() {
       <h1 className="mt-6 text-4xl leading-[1.05] font-medium tracking-tight md:text-6xl">
         Shared expenses,
         <br />
-        <span className="text-(--color-brass)">settled in one payment.</span>
+        <span className="text-(--color-brass)">with simpler payments.</span>
       </h1>
 
       <p className="text-(--color-muted) mt-6 max-w-lg text-lg leading-relaxed">
-        SplitBills tracks who paid for what, then works out the smallest set of
-        payments that squares everyone up. Amounts are exact to the cent, in any
+        SplitBills tracks who paid for what, then works out a small set of
+        payments that squares everyone up. Amounts stay exact in each supported
         currency.
       </p>
 
@@ -40,7 +32,9 @@ export default function LandingPage() {
             <div key={label} className="ledger-row">
               <span className="text-(--color-muted) text-sm">{label}</span>
               <span className="ledger-leader" aria-hidden="true" />
-              <span className="tabular text-(--color-debit) text-sm">INR {amount}</span>
+              <span className="tabular text-(--color-debit) text-sm">
+                INR {amount}
+              </span>
             </div>
           ))}
         </div>
@@ -55,7 +49,8 @@ export default function LandingPage() {
             </div>
           </div>
           <p className="text-(--color-faint) mt-4 text-sm">
-            Three payments become one. Nobody&rsquo;s net balance changes by a cent.
+            Three payments become one. Nobody&rsquo;s net balance changes by a
+            cent.
           </p>
         </div>
       </section>

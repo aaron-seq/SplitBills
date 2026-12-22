@@ -91,13 +91,14 @@ Everything below runs. Verification output is in §7.
 
 ```
 packages/core   Money, splits, balances, debt simplification. Pure, no I/O.
-                30 tests, node --test, no framework, ~1s.
+                32 tests, node --test, no framework, ~1s.
 packages/db     Drizzle schema — 27 tables incl. pgvector embeddings. Typechecks.
 apps/api        Hono + Better Auth. Groups, members, expenses, balances,
                 settlements. requireMembership on every group route. Typechecks;
-                17 request tests against PostgreSQL (test:http).
+                database tests against PostgreSQL (test:integration).
 apps/web        Next.js 16 + Tailwind v4. Landing, auth, groups, group detail
-                with balances and settle-up. Builds, 5 routes.
+                with members, expense history and delete, balances and settle-up.
+                Builds, 5 routes.
 ```
 
 **The vertical slice, through the API:** sign up → create group → add members
@@ -109,8 +110,9 @@ written on delete only. There is no FX conversion yet: `expenses.exchange_rate`
 exists but nothing writes it. The per-group "simplify debts" switch is stored
 but ignored; balances always return the simplified plan (#6).
 
-The web UI is narrower than the API: equal split only, USD only, and no way to
-add members, so a group created in the UI only ever contains its creator.
+The web UI is narrower than the API: one payer and an equal split among the
+members chosen, in the group's default currency. Owners and admins can add
+people by name, and members can delete an expense.
 
 ---
 
@@ -155,7 +157,7 @@ needs no Docker.
 POST /api/groups/:id/expenses
   → withSession          resolve Better Auth session
   → requireAuth          401 if anonymous
-  → zValidator           shape + types
+  → validate             shape + types, 422 on failure
   → requireMembership    row-level gate — 404 if not a member
   → assertMembersInGroup no naming members of other groups
   → parseAmount          decimal string → bigint, currency-aware
@@ -206,6 +208,19 @@ idempotency keys.
 ---
 
 ## 5. Roadmap
+
+### Now — tracked work
+
+The phases below are candidates, not commitments; [candidate decisions](product/BROWSER-WORKFLOW-EVIDENCE.md#candidate-decisions)
+records why some were deferred.
+
+| Track | Outcome | Issues |
+| --- | --- | --- |
+| Browser · Now | Add people by name and settle up, signup to settlement | [Milestone 3](https://github.com/aaron-seq/SplitBills/milestone/3): [#12](https://github.com/aaron-seq/SplitBills/issues/12) |
+| Browser · Now | Record accurate splits and correct mistakes | [Milestone 4](https://github.com/aaron-seq/SplitBills/milestone/4): [#13](https://github.com/aaron-seq/SplitBills/issues/13)–[#19](https://github.com/aaron-seq/SplitBills/issues/19), [#22](https://github.com/aaron-seq/SplitBills/issues/22), [#23](https://github.com/aaron-seq/SplitBills/issues/23) |
+| Browser · Next | Per-expense currency, settlement void, sign-out | [#24](https://github.com/aaron-seq/SplitBills/issues/24), [#25](https://github.com/aaron-seq/SplitBills/issues/25), [#26](https://github.com/aaron-seq/SplitBills/issues/26) |
+| API | Verified group API and dependencies | [Milestone 1](https://github.com/aaron-seq/SplitBills/milestone/1); open decisions in [#4](https://github.com/aaron-seq/SplitBills/issues/4) and [#6](https://github.com/aaron-seq/SplitBills/issues/6) |
+| Sites workspace | Separate private Sites app | [Milestone 2](https://github.com/aaron-seq/SplitBills/milestone/2): [#9](https://github.com/aaron-seq/SplitBills/issues/9)–[#11](https://github.com/aaron-seq/SplitBills/issues/11) |
 
 ### Phase 2 — Complete the product (next)
 
@@ -272,6 +287,7 @@ Enforced today:
 - Session cookies via Better Auth; no tokens in `localStorage`.
 - Env validated by Zod at boot — the process refuses to start misconfigured.
 - Internal error messages never reach clients; unknown errors log and return 500.
+- API request bodies are limited to 1 MiB.
 - `BETTER_AUTH_SECRET` has no default, and the API refuses the placeholder an
   earlier `.env.example` shipped.
 - Soft deletes.
@@ -284,25 +300,29 @@ receipts, 2FA/passkeys, GDPR export and delete.
 
 ## 7. Verification
 
-Last run 2026-12-21. Commands are in the
+Last run 2026-12-23, locally on Windows with PostgreSQL 17 in WSL. Commands are in the
 [README](../README.md#tests); CI runs the same steps.
 
 ```
 pnpm check
   packages/core   tsc --noEmit                  OK
-                  node --test                   30/30 pass
+                  node --test                   32/32 pass
   packages/db     tsc --noEmit                  OK
   apps/api        tsc --noEmit                  OK
+                  node --test                   9/9 pass
   apps/web        next typegen && tsc --noEmit  OK
+                  eslint                        OK
 pnpm turbo build
   apps/web        next build                    OK — 5 routes, Next.js 16.5.3
-pnpm --filter @splitbills/api test:http         17/17 pass against PostgreSQL
+pnpm --filter @splitbills/api test:http         38/38 pass, schema from db:push
+pnpm test:integration                           69/69 pass, schema from the migration
 ```
 
 CI also runs `pnpm audit --audit-level=high`, enables pgvector and applies the
 schema to a real PostgreSQL 17 + pgvector service on every push, which is what
 proves the HNSW index and its operator class are valid rather than merely
-well-typed. The API request tests then run against that database.
+well-typed. The API request tests then run against that database, and
+`pnpm test:integration` repeats them on one built from the migration.
 
 The core suite brute-forces the split invariant across all totals from −50 to
 +50 for 1–7 participants, and asserts end-to-end that a four-expense trip with
@@ -312,10 +332,13 @@ transfers.
 The API request tests (`apps/api/test/http.test.ts`) cover sign-up, the
 access-control matrix (anonymous, non-member, viewer, member, admin, owner),
 cross-group ids, input errors returning 4xx, and idempotent replay including
-concurrent and post-delete reuse of a key.
+concurrent and post-delete reuse of a key. `integration.test.ts` adds exact
+pagination, consistent balance reads, rollback, overlapping deletes and settling
+a group to zero.
 
-**Not yet verified:** no test drives the web UI, and the HTTP tests do not
-check balance or settle-up amounts end to end; those rest on the core suite.
+**Not yet verified:** no maintained test drives the web UI; it has been checked by
+hand in Chromium ([evidence](product/BROWSER-WORKFLOW-EVIDENCE.md#validation-status)).
+Full Compose startup, hosted sign-in, deployment, recovery and scale are untested.
 
 ---
 

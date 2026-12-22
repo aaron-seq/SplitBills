@@ -7,7 +7,7 @@
  * the group's balances never reach zero and "settle up" never finishes.
  */
 
-import { allocate, MoneyError } from "./money.ts";
+import { allocate, MAX_MINOR_UNITS, MoneyError } from "./money.ts";
 
 export type SplitMethod = "EQUAL" | "EXACT" | "PERCENTAGE" | "SHARES" | "ADJUSTMENT";
 
@@ -57,6 +57,10 @@ export function computeSplit(
   }
 
   const amounts = splitAmounts(total, method, participants);
+  // Opposing ADJUSTMENT values can each be in range yet produce a share that is not.
+  if (amounts.some((a) => a > MAX_MINOR_UNITS || a < -MAX_MINOR_UNITS)) {
+    throw new SplitError("A share is too large to record");
+  }
   return participants.map((p, i) => ({ userId: p.userId, amount: amounts[i]! }));
 }
 
@@ -142,6 +146,10 @@ export interface Payer {
 
 export function assertPayersCoverTotal(payers: readonly Payer[], total: bigint): void {
   if (payers.length === 0) throw new SplitError("An expense needs at least one payer");
+  // One payer row per member, same as participants; two entries for one person are a client mistake.
+  if (new Set(payers.map((p) => p.userId)).size !== payers.length) {
+    throw new SplitError("Each member can be listed as a payer only once");
+  }
   const paid = payers.reduce((sum, p) => sum + p.amount, 0n);
   if (paid !== total) {
     throw new SplitError(

@@ -15,7 +15,7 @@ $ARGUMENTS
 const user = currentUser(c);                       // behind requireAuth already
 const groupId = c.req.param("groupId");
 await requireMembership(groupId, user.id, "MEMBER");   // VIEWER to read, ADMIN to administer
-const body = c.req.valid("json");                   // zValidator ran before this
+const body = c.req.valid("json");                   // validate("json", schema) ran before this
 await assertMembersInGroup(groupId, [...memberIds]); // only if the body names members
 ```
 
@@ -43,15 +43,18 @@ Anything touching more than one table goes in `db.transaction`. An expense
 without its payer and share rows is corrupt data, not a partial success.
 
 Anything a client could retry takes an optional `idempotencyKey` (uuid). Check
-for an existing row by `(groupId, idempotencyKey)` *before* inserting and return
-it if found. There is a partial unique index backing this.
+for an existing row by `(groupId, idempotencyKey)` *before* inserting. Return it
+if the stored request matches, and 409 if it differs or was deleted. A partial
+unique index backs this; handle its violation too, because two requests can both
+pass the lookup.
 
 Write an `activity_log` row in the same transaction for anything a group member
 would want to see in the feed.
 
 ## Validation
 
-Zod schema at the top of the route file, `.strict()` on write bodies so unknown
+Zod schema at the top of the route file, passed to `validate()` from
+`lib/validate.ts` so every bad input gets the same 422, `.strict()` on write bodies so unknown
 fields are rejected rather than ignored. Domain errors thrown by
 `@splitbills/core` are already mapped to 422 by the global error handler — let
 them propagate rather than catching and rewrapping.

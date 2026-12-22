@@ -8,8 +8,8 @@ const KNOWN_PLACEHOLDER_SECRETS = new Set([
 
 /**
  * Fail at boot, not at the first request that happens to need a missing key.
- * Optional integrations stay optional: a blank AI_API_KEY disables AI routes
- * rather than crashing a self-hoster who only wants expense splitting.
+ * Optional integration settings may be absent. Their configuration flags do
+ * not establish that a provider or planned handler is implemented.
  */
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -57,8 +57,6 @@ export const env = parsed.data;
 /** Feature flags derived from what is actually configured. */
 export const features = {
   ai: Boolean(env.AI_API_KEY) || env.AI_PROVIDER === "ollama",
-  // No mail sender is wired up yet, so email is never live, whatever keys are set (#19).
-  email: false,
   googleAuth: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
   githubAuth: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
 } as const;
