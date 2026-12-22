@@ -27,9 +27,9 @@ export function Amount({
         ? "text-(--color-debit)"
         : "text-(--color-text)";
 
-  // The sign is carried by colour and by the words around it, so the minus
-  // glyph would be redundant noise in a balance column.
-  const display = negative ? amount.slice(1) : amount;
+  // Coloured amounts sit beside "owes"/"is owed", which already carry the sign.
+  // A neutral amount has neither, so a refund would read as a charge without it.
+  const display = negative && tone !== "neutral" ? amount.slice(1) : amount;
 
   return (
     <span className={`tabular ${color} ${className}`}>
