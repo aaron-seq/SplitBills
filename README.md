@@ -1,66 +1,92 @@
 # SplitBills
 
-Shared expenses, settled in a few payments.
+[![CI](https://github.com/aaron-seq/SplitBills/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aaron-seq/SplitBills/actions/workflows/ci.yml)
 
-An open-source, self-hostable expense collaboration platform. Track who paid for
-what, and get a short list of payments that squares everyone up — exact to the
-cent, in any currency. SplitBills records payments; it never moves money.
+**Shared expenses, settled in a few payments.**
 
-MIT licensed. No account limits, no ads, no data broker in the middle.
+A self-hosted, open-source alternative to Splitwise for whoever keeps the
+group's tab. Add people by name, with no accounts for them to create. Record who
+paid and who shared it, and get a short list of payments that squares everyone
+up. Every balance is exact and can be traced to the expenses behind it.
 
----
+SplitBills records payments; it never moves money. It is free, MIT licensed, and
+keeps your expenses in your own PostgreSQL database.
 
-## Why another one
+[Quick start](#quick-start) · [What works today](#what-works-today) · [How it stays exact](#how-it-stays-exact) · [Self-hosting](#self-hosting) · [Troubleshooting](#troubleshooting) · [Contributing](#contributing)
 
-Most expense splitters get the money wrong in a way you only notice months
-later: a three-way split of $10.00 becomes 3.33 × 3, a cent evaporates, and the
-group's balances can never reach zero again. SplitBills treats that as the
-central engineering problem rather than an afterthought.
-
-- **Amounts are `bigint` minor units end to end.** No floats in the database,
-  the API or the UI.
-- **Every split sums exactly to its total.** `computeSplit` distributes the
-  rounding remainder by largest-remainder, deterministically.
-- **Currency exponents are respected.** JPY has no minor unit and KWD has three.
-  No amount is converted with a hardcoded 100.
-- **Balances are derived, never stored.** They are a fold over immutable expense
-  and settlement rows, so they cannot drift from the data behind them.
+> [!NOTE]
+> SplitBills is an early 0.1 project with no release yet. Only the person who
+> creates a group can sign in and see it; everyone else is a name on the list
+> until [invite links](https://github.com/aaron-seq/SplitBills/issues/38) are
+> built. Groups made in the browser use US dollars.
 
 ---
 
 ## Quick start
 
-Requires Node 22.18+, pnpm 10+, and Docker.
+You need Node 22.18 or newer, pnpm 10 (`npm install -g pnpm@10`) and Docker.
+The same commands are for a macOS or Linux terminal and Windows PowerShell.
+
+**1. Get the code and create your settings file**
 
 ```bash
 git clone https://github.com/aaron-seq/SplitBills.git
 cd SplitBills
 pnpm install
 cp .env.example .env
-# The API will not start without its own auth secret. This works with GNU and BSD sed.
-sed -i.bak "s|^BETTER_AUTH_SECRET=.*|BETTER_AUTH_SECRET=$(openssl rand -base64 32)|" .env && rm .env.bak
-
-docker compose up -d          # PostgreSQL 17 + pgvector on 127.0.0.1:5432
-pnpm db:push                  # create the schema
-pnpm dev                      # web :3000 · api :3001
 ```
 
-Open http://localhost:3000, create an account, and create a group.
+pnpm may warn that it ignored a build script of `esbuild`. That is expected.
 
-No third-party API keys are needed. `GET /api/health` reports which optional
-integrations (OAuth providers, AI) have keys set; it does not mean a feature is built.
+**2. Generate an auth secret**
+
+The API will not start without its own secret. This writes a random one into
+`.env`:
+
+```bash
+node -e "const fs = require('fs'); const secret = require('crypto').randomBytes(32).toString('base64'); fs.writeFileSync('.env', fs.readFileSync('.env', 'utf8').replace(/^BETTER_AUTH_SECRET=.*/m, 'BETTER_AUTH_SECRET=' + secret))"
+```
+
+**3. Start the database and create the tables**
+
+```bash
+docker compose up -d --wait
+pnpm db:push
+```
+
+`pnpm db:push` lists the SQL it will run, then stops on **No, abort**. Press the
+down arrow to choose **Yes, I want to execute all statements**, then Enter.
+
+**4. Start the app**
+
+```bash
+pnpm dev
+```
+
+Open http://localhost:3000, choose **Start splitting**, then **Need an account?
+Create one**. To check the API by itself, open http://localhost:3001/api/health;
+its answer starts with `{"status":"ok"`.
+
+No third-party API keys are needed.
 
 ### Split a bill
 
-1. Open your group. Under **Members**, enter a name and choose **Add member**.
-   Owners and admins can add people by name; they do not need an account.
-2. Enter a description and an amount in the group's currency, choose who paid,
-   and untick anyone under **Shared by** who did not share it. The server splits
-   the amount equally between the people left ticked.
-3. Check **Settle up** for suggested payments. After a payment has happened
-   outside SplitBills, choose **Record** next to its suggestion.
-4. To correct a mistake, choose **Delete** on the expense and confirm. The
-   browser cannot undo a deletion. **Show older expenses** loads earlier history.
+A $10.00 dinner for three, start to finish:
+
+1. Create a group and open it. Under **Members**, add two people by name, say
+   Ana and Ben.
+2. Under **Add an expense**, enter `Dinner` and `10.00`, and choose yourself as
+   the person who paid. Leave everyone ticked under **Shared by**, then choose
+   **Add**.
+3. **Balances** now shows that you are owed 6.66, and that Ana and Ben each owe
+   3.33. Your own share is 3.34: the odd cent goes to the first person listed.
+4. **Settle up** suggests two payments of 3.33, both to you. After someone has
+   paid you outside SplitBills, choose **Record** next to their payment. Once
+   both are recorded, **Balances** says "Everyone's square."
+
+To correct a mistake, choose **Delete** on the expense and enter it again. The
+browser cannot undo a deletion or a
+[recorded payment](https://github.com/aaron-seq/SplitBills/issues/25) yet.
 
 ### Tests
 
@@ -69,6 +95,8 @@ pnpm check                                # types, tests and lint, no database
 pnpm --filter @splitbills/api test:http   # API request tests against the database above
 ```
 
+`test:http` leaves test accounts and groups in that database.
+
 `pnpm test:integration` runs those request tests and more on a throwaway
 database; see [database tests](CONTRIBUTING.md#database-tests).
 
@@ -76,103 +104,223 @@ database; see [database tests](CONTRIBUTING.md#database-tests).
 
 ## What works today
 
-Through the API, the slice runs end to end: sign up → create a group → add
-members (including people who have not signed up) → record an expense → see
-balances → settle up.
+The API does more than the web app so far:
 
-The web UI covers the same journey for the common case: one payer and an equal
-split between the people you choose, in the group's currency. The other split
-methods, multiple payers and expense edits are API-only or not built.
+|              | In the browser                              | Through the API                                          |
+| ------------ | ------------------------------------------- | -------------------------------------------------------- |
+| Sign-in      | Email and password                          | The same, plus Google and GitHub when their keys are set |
+| Groups       | Create, in US dollars                       | Create, in the currency you choose                       |
+| Members      | Add by name                                 | Add by name                                              |
+| Who paid     | One person                                  | One or more people                                       |
+| How to split | Equally, between the people you tick        | Equal, exact, percentage, shares or adjustment           |
+| Expenses     | Add, list, delete                           | Add, list, read, delete                                  |
+| Settling up  | Suggested payments, recorded with one click | The same, or record any payment                          |
+| Currencies   | The group's own                             | Any three-letter code per expense, never converted       |
 
-| Area                                     | State                                                          |
-| ---------------------------------------- | -------------------------------------------------------------- |
-| Money engine                             | Done, 32 tests                                                 |
-| Splits: all five methods                 | Done in the API — equal, exact, percentage, shares, adjustment |
-| Multiple payers                          | Done in the API                                                |
-| Balances + settle up                     | Done                                                           |
-| Debt simplification                      | Algorithm done (greedy min-cash-flow, per currency); the per-group off switch is ignored, so plans are always simplified (#6). Greedy does not guarantee the fewest payments |
-| Auth: email + password                   | Done — Better Auth                                             |
-| Auth: OAuth (Google, GitHub)             | Server side only, when provider keys are set; no sign-in buttons in the UI |
-| Groups + placeholder members             | Done — owners and admins add people by name                    |
-| Web UI                                   | Groups, members, equal splits, delete, history, balances, settle |
-| Receipt OCR, AI chat, analytics, exports | Planned — see the [roadmap](docs/IMPLEMENTATION_PLAN.md#5-roadmap) |
+**Not built yet:** [invite links](https://github.com/aaron-seq/SplitBills/issues/38),
+editing an expense, currency conversion,
+[sign-out](https://github.com/aaron-seq/SplitBills/issues/26) and password reset,
+importing from Splitwise, [exports](https://github.com/aaron-seq/SplitBills/issues/39),
+receipt scanning and other AI features. The
+[roadmap](docs/IMPLEMENTATION_PLAN.md#5-roadmap) has the full list. The database
+already has tables for some of these; nothing uses them yet.
 
-Schema for the planned features is already in place, so those land as handlers
-rather than migrations.
+<details>
+<summary><strong>Using the API</strong></summary>
 
-Expense lists return `nextCursor`, the last expense's id; pass it back as `cursor`. `limit` is
-1–100 and defaults to 50. Invalid bodies and queries, including cursors from
-older versions, return 422. See the
-[compatibility notes](docs/engineering-evidence.md#pagination-and-balance-reads).
+Every route except `/api/health` and `/api/auth/*` needs the session cookie that
+`POST /api/auth/sign-in/email` sets.
+
+| Route                                      | Methods     | What it does                             |
+| ------------------------------------------ | ----------- | ---------------------------------------- |
+| `/api/health`                              | GET         | Status, and which optional keys are set  |
+| `/api/me`                                  | GET         | The signed-in user                       |
+| `/api/groups`                              | GET, POST   | List your groups, create one             |
+| `/api/groups/:groupId`                     | GET         | One group and its members                |
+| `/api/groups/:groupId/members`             | POST        | Add a person by name (owners and admins) |
+| `/api/groups/:groupId/expenses`            | GET, POST   | List or add expenses                     |
+| `/api/groups/:groupId/expenses/:expenseId` | GET, DELETE | Read or delete one expense               |
+| `/api/groups/:groupId/balances`            | GET         | Balances and suggested payments          |
+| `/api/groups/:groupId/settlements`         | GET, POST   | List or record payments                  |
+
+Amounts are decimal strings with a currency code, never JSON numbers. This body
+splits groceries 60/40:
+
+```json
+{
+  "description": "Groceries",
+  "amount": "84.50",
+  "currency": "EUR",
+  "splitMethod": "PERCENTAGE",
+  "payers": [{ "memberId": "<id>", "amount": "84.50" }],
+  "participants": [
+    { "memberId": "<id>", "value": "60" },
+    { "memberId": "<other id>", "value": "40" }
+  ]
+}
+```
+
+The server works out the shares itself, here 50.70 and 33.80, and returns them.
+Send your own UUID as `idempotencyKey` and a repeated request returns the first
+expense instead of adding a second one.
+
+Expense lists return `nextCursor`; pass it back as `cursor` for the next page.
+`limit` is 1–100 and defaults to 50. Requests that fail validation return 422.
+See the [paging notes](docs/engineering-evidence.md#pagination-and-balance-reads).
+
+</details>
 
 ---
 
-## Stack
+## How it stays exact
 
-| Layer    | Choice                              | Why                                                      |
-| -------- | ----------------------------------- | -------------------------------------------------------- |
-| Frontend | Next.js 16, React 19.2, Tailwind v4 | App Router, Turbopack default                            |
-| API      | Hono                                | Web-standard, edge-capable, ~14KB, no decorator ceremony |
-| Database | PostgreSQL 17 + pgvector            | One database for relational data *and* semantic search   |
-| ORM      | Drizzle                             | SQL-first, native `vector` column and HNSW indexes       |
-| Auth     | Better Auth                         | Mounts on Hono with no adapter; 2FA and passkeys are plugins |
-
-Chosen but not built yet: BullMQ + Redis for background jobs, Frankfurter (ECB)
-for FX rates, and a provider-agnostic AI layer (Gemini by default; OpenAI,
-Anthropic or local Ollama). Decisions with real trade-offs are written up in
-[`docs/adr/`](docs/adr/).
+- **Every split adds up to the total.** $10.00 split three ways is 3.34, 3.33
+  and 3.33, not three times 3.33. The odd cent always goes by the same rule, so
+  the same expense always splits the same way
+  ([ADR 0002](docs/adr/0002-split-remainder-allocation.md)).
+- **Amounts are whole numbers of cents,** stored as `bigint` and never as
+  floating-point numbers ([ADR 0001](docs/adr/0001-money-as-bigint-minor-units.md)).
+- **Decimals follow the currency.** Yen has none and Kuwaiti dinar has three.
+- **Balances are never stored.** They are worked out from the expenses and
+  payments each time, so they cannot drift from the records behind them
+  ([ADR 0003](docs/adr/0003-balances-are-derived.md)).
+- **Settling up stays short.** In each currency, the plan always has fewer
+  payments than there are people. It is not always the shortest plan possible
+  ([ADR 0005](docs/adr/0005-debt-simplification-greedy.md)), and a group cannot
+  turn it off yet ([#6](https://github.com/aaron-seq/SplitBills/issues/6)).
 
 ---
 
 ## Architecture
 
+```mermaid
+flowchart LR
+    web["apps/web<br/>Next.js 16, React 19"] -->|"HTTP + session cookie"| api["apps/api<br/>Hono, Better Auth"]
+    api --> core["packages/core<br/>money, splits, balances"]
+    api --> db["packages/db<br/>Drizzle schema and client"]
+    db --> pg[("PostgreSQL 17<br/>+ pgvector")]
 ```
-apps/web  ──http──>  apps/api  ──>  PostgreSQL 17 + pgvector
-(Next 16)            (Hono)
 
-packages/core  Pure domain engine — money, splits, balances, simplification.
-               No I/O, no database, no framework. Runs in a test in 1ms.
-packages/db    Drizzle schema + client.
-```
+| Folder          | What is in it                                                                 |
+| --------------- | ----------------------------------------------------------------------------- |
+| `apps/web`      | The web app                                                                   |
+| `apps/api`      | The HTTP API, sign-in and permissions                                         |
+| `packages/core` | Every rule about money. It uses no database or network, so it is easy to test |
+| `packages/db`   | Database schema, migrations and client                                        |
+| `docker`        | Setup for the local database                                                  |
+| `docs`          | [Roadmap, design decisions and test evidence](docs/README.md)                 |
+| `.claude`       | Instructions and checks for the Claude Code assistant                         |
 
-`packages/core` holds every rule about money and is deliberately free of I/O.
-That is what makes the invariants testable without a database, and it is why the
-test suite runs in about a second.
-
-Planned, not in the repository yet: an `apps/worker` running BullMQ jobs on
-Redis, and S3/R2 storage for receipts.
+The reasons behind the main choices are in [`docs/adr/`](docs/adr/), and
+[what happens when an expense is added](docs/IMPLEMENTATION_PLAN.md#request-path-for-a-write)
+is written out step by step.
 
 ---
 
 ## Self-hosting
 
-The app needs only PostgreSQL 17 with the `vector` extension; there is no
-required third-party service. `docker compose up -d` starts that database and
-binds it to 127.0.0.1. Redis, MinIO and Frankfurter are also in the compose
-file for the planned features, but nothing uses them yet, so they start only
-with `docker compose --profile extras up -d`.
+The app needs PostgreSQL 17 with the `vector` extension, and no third-party
+service. There is no Docker image for the app itself yet
+([#37](https://github.com/aaron-seq/SplitBills/issues/37)), so you run it from
+the source.
 
-Set a real `POSTGRES_PASSWORD` and your own `BETTER_AUTH_SECRET` before
-exposing anything. The API refuses to start with a missing secret or with the
+After steps 1 to 3 of the [quick start](#quick-start), build the web app and
+start both parts, each in its own terminal:
+
+```bash
+pnpm build
+pnpm --filter @splitbills/api start   # first terminal
+pnpm --filter @splitbills/web start   # second terminal
+```
+
+`docker compose up -d --wait` starts only the database and binds it to
+127.0.0.1. Redis, MinIO and Frankfurter are also in the compose file for planned
+features. Nothing uses them, so they start only with `--profile extras`.
+
+<details>
+<summary><strong>Settings, and which part reads them</strong></summary>
+
+| Setting                                    | What it is                                            |
+| ------------------------------------------ | ----------------------------------------------------- |
+| `BETTER_AUTH_SECRET`                       | Required. At least 32 characters, and your own        |
+| `DATABASE_URL`                             | Where PostgreSQL is                                   |
+| `BETTER_AUTH_URL`                          | The API's public address                              |
+| `WEB_ORIGIN`                               | The web app's public address. Other sites are refused |
+| `API_PORT`                                 | The API's port, 3001 by default                       |
+| `NEXT_PUBLIC_API_URL`                      | The API's address, as the web app should call it      |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Google sign-in, through the API only        |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Optional. GitHub sign-in, through the API only        |
+
+The API reads `.env`. The `db:push` command and the web app do not, so if you
+change either of these, set it in your terminal too:
+
+- `DATABASE_URL`, before `pnpm db:push`
+- `NEXT_PUBLIC_API_URL`, before `pnpm build`, because the address is built in
+
+The Redis, storage, exchange rate, AI, email and monitoring settings in
+`.env.example` are for planned features and do nothing yet.
+
+</details>
+
+Before exposing anything, set your own `BETTER_AUTH_SECRET`. Add a real
+`POSTGRES_PASSWORD` to `.env` before the database first starts, and put the same
+password in `DATABASE_URL`, both in `.env` and in your terminal before
+`pnpm db:push`. The API refuses to start with a missing secret or the
 placeholder that earlier versions of `.env.example` shipped.
 
 For a hosted deployment: web on Vercel, API on any Node 22 host
-(Railway, Fly.io), Postgres with pgvector on Neon. All swappable by
-environment variable.
+and PostgreSQL with pgvector on a service such as Neon is the intended setup.
+It has not been tested end to end yet. Going by the code, you will need:
+
+- **One parent domain.** Put the web app and the API on addresses like
+  `app.example.com` and `api.example.com`. On unrelated domains, browsers do not
+  send the sign-in cookie.
+- **HTTPS.** Adding an expense or recording a payment uses a browser feature that
+  works only over HTTPS or on `localhost`.
+- **A different start command.** The API's `start` script needs a `.env` file. If
+  your host sets environment variables instead, run `node src/index.ts` in
+  `apps/api`, on Node 22.18 or newer.
+- **The port.** The API listens on `API_PORT`, not on the `PORT` that many hosts
+  set.
+- **The extension.** Run `CREATE EXTENSION IF NOT EXISTS vector;` on the database
+  before `pnpm db:push`.
+
+---
+
+## Troubleshooting
+
+- **"Invalid environment" when the API starts:** the message names the setting.
+  If it is `BETTER_AUTH_SECRET`, run step 2 of the quick start again.
+- **`pnpm db:push` cannot connect:** the database may still be starting. Run
+  `docker compose up -d --wait` again, then retry.
+- **Sign-up says "That didn't work":** the tables may be missing. Run
+  `pnpm db:push` again and choose **Yes, I want to execute all statements**.
+- **`type "vector" does not exist`:** the database was created without the
+  extension. Run
+  `docker compose exec postgres psql -U splitbills -c "CREATE EXTENSION IF NOT EXISTS vector"`,
+  then `pnpm db:push` again.
+- **A port is already in use:** the app needs 3000, 3001 and 5432. A PostgreSQL
+  already on your computer is the usual reason for 5432; stop it first.
+- **It does not work from a phone on your network:** the default addresses point
+  at `localhost`, and anywhere else, adding an expense needs HTTPS. See the
+  hosted setup under [Self-hosting](#self-hosting).
 
 ---
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). The short version: run the
-[tests](#tests) before opening a PR, and read the
-[money rules in CLAUDE.md](CLAUDE.md#rules-that-are-not-negotiable) before
-touching anything under `packages/core`.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[good first issues](https://github.com/aaron-seq/SplitBills/labels/good%20first%20issue).
+Run the [tests](#tests) before you open a pull request, and read the
+[money rules](CLAUDE.md#rules-that-are-not-negotiable) before you change anything
+in `packages/core`.
+
+Found a security problem? Read [SECURITY.md](SECURITY.md) first, and keep the
+details out of public issues.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Report security issues through
-[SECURITY.md](SECURITY.md). Maintainer docs are indexed in [docs/](docs/README.md).
+MIT, see [LICENSE](LICENSE).
 
 SplitBills is an independent project. It is not affiliated with, endorsed by, or
 derived from Splitwise, and contains none of their code, assets, or branding.
