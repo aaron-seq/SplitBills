@@ -8,7 +8,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import Link from "next/link";
-import { use, useRef, useState } from "react";
+import { use, useEffect, useRef, useState, type RefObject } from "react";
 
 import { Amount } from "../../../components/amount";
 import { normalizeAmount } from "../../../lib/amount-input";
@@ -22,6 +22,7 @@ import {
   getGroup,
   recordSettlement,
   type GroupDetail,
+  type Transfer,
 } from "../../../lib/api";
 import { newId } from "../../../lib/new-id";
 
@@ -46,11 +47,10 @@ function mayHaveSaved(error: Error) {
 function useRetrySafePost<T>(
   post: (body: object) => Promise<T>,
   refresh: () => Promise<unknown>,
+  /** Per body, not just the last one: another request can come between a failure and its retry. */
+  keys: RefObject<Map<string, string>>,
   onSuccess?: () => void,
 ) {
-  // Per body, not just the last one: another request can come between a failure
-  // and its retry.
-  const keys = useRef(new Map<string, string>());
   return useMutation({
     mutationFn: (body: object) => {
       const request = JSON.stringify(body);
@@ -64,11 +64,21 @@ function useRetrySafePost<T>(
         keys.current.delete(JSON.stringify(body));
       }
       // On failure too: an edited retry gets a new key, so a row that was saved
-      // has to be on screen before the form can be sent again.
-      return refresh();
+      // has to be on screen before the form can be sent again. Not awaited: a
+      // reload that hangs would keep the reason for the failure off the page, so
+      // each button checks for itself that its list is up to date.
+      void refresh();
     },
   });
 }
+
+/** What is sent to record a suggested payment. */
+const paymentBody = ({ fromMemberId, toMemberId, amount, currency }: Transfer) => ({
+  fromMemberId,
+  toMemberId,
+  amount,
+  currency,
+});
 
 export default function GroupPage({ params }: { params: Promise<{ groupId: string }> }) {
   const { groupId } = use(params);
@@ -89,15 +99,36 @@ export default function GroupPage({ params }: { params: Promise<{ groupId: strin
   const balances = useQuery({ queryKey: ["balances", groupId], queryFn: () => getBalances(groupId) });
   const addingMember = useIsMutating({ mutationKey: addMemberKey(groupId), exact: true }) > 0;
 
-  // Returned so a mutation stays pending until the lists reload; otherwise its
-  // button re-enables while the row it just changed is still on screen.
+  // A failed reload keeps the old rows, and one that lost its connection waits
+  // as "paused", so neither is enough to go by alone.
+  const groupIsCurrent = group.fetchStatus === "idle" && !group.isError;
+  const balancesAreCurrent = balances.fetchStatus === "idle" && !balances.isError;
+  const expensesAreCurrent =
+    expenses.fetchStatus === "idle" && !expenses.isLoadingError && !expenses.isRefetchError;
+
+  // Returned so a deletion stays pending until the lists reload; otherwise its
+  // button re-enables while the row it just deleted is still on screen.
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ["expenses", groupId] }),
       queryClient.invalidateQueries({ queryKey: ["balances", groupId] }),
     ]);
 
-  const settle = useRetrySafePost((body) => recordSettlement(groupId, body), refresh);
+  const paymentKeys = useRef(new Map<string, string>());
+  const settle = useRetrySafePost(
+    (body) => recordSettlement(groupId, body),
+    refresh,
+    paymentKeys,
+  );
+  // Once the balances no longer ask for a payment, its key is spent. Kept, it
+  // would swallow the next payment of the same amount between the same people.
+  useEffect(() => {
+    if (!balances.data) return;
+    const due = new Set(balances.data.transfers.map((t) => JSON.stringify(paymentBody(t))));
+    for (const request of paymentKeys.current.keys()) {
+      if (!due.has(request)) paymentKeys.current.delete(request);
+    }
+  }, [balances.data]);
 
   const remove = useMutation({
     mutationKey: deleteExpenseKey(groupId),
@@ -184,17 +215,10 @@ export default function GroupPage({ params }: { params: Promise<{ groupId: strin
                 <span className="flex items-center gap-3">
                   <Amount amount={t.amount} currency={t.currency} tone="neutral" />
                   <button
-                    onClick={() =>
-                      settle.mutate({
-                        fromMemberId: t.fromMemberId,
-                        toMemberId: t.toMemberId,
-                        amount: t.amount,
-                        currency: t.currency,
-                      })
-                    }
+                    onClick={() => settle.mutate(paymentBody(t))}
                     // A balance that has not reloaded may still suggest a payment
                     // that is already recorded, and nothing here can undo one.
-                    disabled={settle.isPending || balances.isFetching || balances.isError}
+                    disabled={settle.isPending || !balancesAreCurrent}
                     className="border-(--color-line-bright) hover:border-(--color-brass) hover:text-(--color-brass) rounded-(--radius-sm) border px-2 py-1 text-xs transition-colors disabled:opacity-40"
                   >
                     Record
@@ -205,14 +229,19 @@ export default function GroupPage({ params }: { params: Promise<{ groupId: strin
           </div>
           {settle.error && (
             <p role="alert" className="text-(--color-debit) mt-2 text-sm">
-              Could not record the payment. {settle.error.message}
+              {!mayHaveSaved(settle.error)
+                ? `Could not record the payment. ${settle.error.message}`
+                : balancesAreCurrent
+                  ? "No reply from the server. A payment that is no longer listed above was recorded; one that still is can be recorded again."
+                  : "No reply from the server, so this payment may already be recorded. The balances have not reloaded yet, so Record stays off until they have."}
             </p>
           )}
+          {settle.isPaused && <OfflineNote what="payment" />}
         </section>
       )}
 
       {(viewerRole === "OWNER" || viewerRole === "ADMIN") && (
-        <AddMember key={groupId} groupId={groupId} />
+        <AddMember key={groupId} groupId={groupId} namesAreCurrent={groupIsCurrent} />
       )}
       {group.isRefetchError && (
         <p role="alert" className="text-(--color-debit) mt-3 text-sm">
@@ -228,6 +257,7 @@ export default function GroupPage({ params }: { params: Promise<{ groupId: strin
           members={members}
           addingMember={addingMember}
           shownExpenseIds={expenseRows.map((e) => e.id)}
+          listIsCurrent={expensesAreCurrent}
           refresh={refresh}
         />
       )}
@@ -278,6 +308,7 @@ export default function GroupPage({ params }: { params: Promise<{ groupId: strin
               : `Could not delete the expense. ${remove.error.message}`}
           </p>
         )}
+        {remove.isPaused && <OfflineNote what="deletion" />}
         {expenses.isFetchNextPageError && (
           <LoadFailed
             what="older expenses"
@@ -309,6 +340,16 @@ function LoadingNote({ what }: { what: string }) {
   );
 }
 
+/** TanStack Query holds a request made offline and sends it later, without an error. */
+function OfflineNote({ what }: { what: string }) {
+  return (
+    <p role="status" className="text-(--color-muted) mt-2 text-sm">
+      You&rsquo;re offline. This {what} will be sent when you&rsquo;re back online, if this page is
+      still open.
+    </p>
+  );
+}
+
 function LoadFailed({ what, error, retry }: { what: string; error: Error; retry: () => void }) {
   return (
     <p role="alert" className="text-(--color-debit) py-4 text-sm">
@@ -320,7 +361,7 @@ function LoadFailed({ what, error, retry }: { what: string; error: Error; retry:
   );
 }
 
-function AddMember({ groupId }: { groupId: string }) {
+function AddMember({ groupId, namesAreCurrent }: { groupId: string; namesAreCurrent: boolean }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const displayName = name.trim();
@@ -349,8 +390,12 @@ function AddMember({ groupId }: { groupId: string }) {
     },
     // ponytail: shows a member whose reply was lost, but cannot stop a repeat.
     // An idempotency key on the endpoint would, and needs a schema column.
-    onError: () => queryClient.invalidateQueries({ queryKey: ["group", groupId], exact: true }),
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ["group", groupId], exact: true });
+    },
   });
+  // They may be saved already, and the names on screen can't show it yet.
+  const unsure = add.isError && mayHaveSaved(add.error) && !namesAreCurrent;
 
   return (
     <section className="border-(--color-line) mt-10 border-t pt-8">
@@ -359,7 +404,7 @@ function AddMember({ groupId }: { groupId: string }) {
         className="mt-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (displayName && !nameTooLong && !add.isPending) add.mutate(displayName);
+          if (displayName && !nameTooLong && !add.isPending && !unsure) add.mutate(displayName);
         }}
       >
         <label htmlFor="member-name" className="text-sm">
@@ -381,7 +426,7 @@ function AddMember({ groupId }: { groupId: string }) {
           />
           <button
             type="submit"
-            disabled={add.isPending || !displayName || nameTooLong}
+            disabled={add.isPending || unsure || !displayName || nameTooLong}
             className="border-(--color-line-bright) hover:border-(--color-brass) hover:text-(--color-brass) rounded-(--radius) border px-4 py-2 text-sm transition-colors disabled:opacity-40"
           >
             Add member
@@ -395,14 +440,17 @@ function AddMember({ groupId }: { groupId: string }) {
       )}
       {add.error && (
         <p role="alert" className="text-(--color-debit) mt-2 text-sm">
-          {mayHaveSaved(add.error)
-            ? "No reply from the server, so this person may already be added. Check the names under Shared by before trying again."
-            : `Could not add member. ${add.error.message}`}
+          {!mayHaveSaved(add.error)
+            ? `Could not add member. ${add.error.message}`
+            : unsure
+              ? "No reply from the server, so this person may already be added. The names have not reloaded yet, so wait for them before trying again."
+              : "No reply from the server, so this person may already be added. Check the names under Shared by before trying again."}
         </p>
       )}
       <p role="status" className="text-(--color-muted) mt-2 text-sm">
-        {add.isPending ? "Adding member…" : add.isSuccess && "Member added."}
+        {add.isPending && !add.isPaused ? "Adding member…" : add.isSuccess && "Member added."}
       </p>
+      {add.isPaused && <OfflineNote what="person" />}
     </section>
   );
 }
@@ -418,6 +466,7 @@ function AddExpense({
   members,
   addingMember,
   shownExpenseIds,
+  listIsCurrent,
   refresh,
 }: {
   groupId: string;
@@ -426,6 +475,7 @@ function AddExpense({
   members: { id: string; displayName: string }[];
   addingMember: boolean;
   shownExpenseIds: string[];
+  listIsCurrent: boolean;
   refresh: () => Promise<unknown>;
 }) {
   const [description, setDescription] = useState("");
@@ -442,12 +492,16 @@ function AddExpense({
   const add = useRetrySafePost(
     (body) => createExpense(groupId, body),
     refresh,
+    useRef(new Map<string, string>()),
     () => {
       setDescription("");
       setAmount("");
       setExcluded(new Set());
     },
   );
+  // It may be saved already, and the list can't show it yet. Changed and sent
+  // now, it could be stored twice.
+  const unsure = add.isError && mayHaveSaved(add.error) && !listIsCurrent;
 
   if (members.length === 0) return null;
 
@@ -458,7 +512,7 @@ function AddExpense({
         className="mt-3 flex flex-wrap gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (addingMember || add.isPending || participants.length === 0) return;
+          if (addingMember || add.isPending || unsure || participants.length === 0) return;
           const total = normalizeAmount(amount);
           add.mutate(
             {
@@ -525,7 +579,7 @@ function AddExpense({
         </fieldset>
         <button
           type="submit"
-          disabled={add.isPending || addingMember || participants.length === 0}
+          disabled={add.isPending || unsure || addingMember || participants.length === 0}
           className="border-(--color-line-bright) hover:border-(--color-brass) hover:text-(--color-brass) rounded-(--radius) border px-4 py-2 text-sm transition-colors disabled:opacity-40"
         >
           Add
@@ -534,11 +588,14 @@ function AddExpense({
 
       {add.error && (
         <p role="alert" className="text-(--color-debit) mt-2 text-sm">
-          {mayHaveSaved(add.error)
-            ? "No reply from the server, so this expense may already be saved. Check the list below before changing it and trying again."
-            : add.error.message}
+          {!mayHaveSaved(add.error)
+            ? add.error.message
+            : unsure
+              ? "No reply from the server, so this expense may already be saved. The list below has not reloaded yet, so wait for it before trying again."
+              : "No reply from the server, so this expense may already be saved. Check the list below before changing it and trying again."}
         </p>
       )}
+      {add.isPaused && <OfflineNote what="expense" />}
       {add.isSuccess && alreadySaved && (
         <p role="status" className="text-(--color-muted) mt-2 text-sm">
           This expense was already saved, so it was not added twice. If this is another one, add it
