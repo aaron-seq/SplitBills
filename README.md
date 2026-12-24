@@ -308,8 +308,8 @@ It has not been tested end to end yet. Going by the code, you will need:
 - **One parent domain.** Put the web app and the API on addresses like
   `app.example.com` and `api.example.com`. On unrelated domains, browsers do not
   send the sign-in cookie.
-- **HTTPS.** Adding an expense or recording a payment uses a browser feature that
-  works only over HTTPS or on `localhost`.
+- **HTTPS.** Use it for both addresses, so that passwords and the sign-in cookie
+  are encrypted on the way.
 - **A different start command.** The API's `start` script needs a `.env` file. If
   your host sets environment variables instead, run `node src/index.ts` in
   `apps/api`, on Node 22.18 or newer.
@@ -335,8 +335,12 @@ It has not been tested end to end yet. Going by the code, you will need:
 - **A port is already in use:** the app needs 3000, 3001 and 5432. A PostgreSQL
   already on your computer is the usual reason for 5432; stop it first.
 - **It does not work from a phone on your network:** the default addresses point
-  at `localhost`, and anywhere else, adding an expense needs HTTPS. See the
-  hosted setup under [Self-hosting](#self-hosting).
+  at `localhost`. With your computer's network address in place of
+  `192.168.1.20`, set `BETTER_AUTH_URL` to `http://192.168.1.20:3001` and
+  `WEB_ORIGIN` to `http://192.168.1.20:3000` in `.env`. Set `NEXT_PUBLIC_API_URL`
+  to `http://192.168.1.20:3001` in your terminal, then
+  [build and start](#self-hosting) again. Over plain `http`, passwords are not
+  encrypted, so do this only on a network you trust.
 
 ---
 
