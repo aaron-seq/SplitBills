@@ -11,6 +11,7 @@ import Link from "next/link";
 import { use, useRef, useState } from "react";
 
 import { Amount } from "../../../components/amount";
+import { normalizeAmount } from "../../../lib/amount-input";
 import {
   addGroupMember,
   ApiError,
@@ -458,13 +459,14 @@ function AddExpense({
         onSubmit={(e) => {
           e.preventDefault();
           if (addingMember || add.isPending || participants.length === 0) return;
+          const total = normalizeAmount(amount);
           add.mutate(
             {
               description,
-              amount,
+              amount: total,
               currency,
               splitMethod: "EQUAL",
-              payers: [{ memberId: selectedPayer, amount }],
+              payers: [{ memberId: selectedPayer, amount: total }],
               participants: participants.map((member) => ({ memberId: member.id })),
             },
             // The ids shown at submit: a list that reloads before a slow reply
