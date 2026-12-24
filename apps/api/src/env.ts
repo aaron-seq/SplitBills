@@ -41,7 +41,10 @@ const schema = z.object({
       message: "BETTER_AUTH_SECRET is a published placeholder; generate one with `openssl rand -base64 32`",
     }),
   BETTER_AUTH_URL: z.string().url(),
-  WEB_ORIGIN: z.string().url(),
+  /** Compared with the browser's Origin header, which has no path or trailing slash. */
+  WEB_ORIGIN: z
+    .url({ protocol: /^https?$/, error: "WEB_ORIGIN must be a URL starting with http:// or https://" })
+    .transform((v) => new URL(v).origin),
 
   /** Proxies whose x-forwarded-for entries count. Everyone else's are ignored. */
   TRUSTED_PROXIES: z
