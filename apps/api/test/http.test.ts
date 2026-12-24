@@ -21,6 +21,7 @@ import {
   expenseVersions,
   groupMembers,
   pool,
+  sessions,
   settlements,
   sql,
 } from "@splitbills/db";
@@ -160,6 +161,21 @@ describe("sign-up", () => {
     const res = await call("GET", "/api/me", owner.cookie);
     assert.equal(res.status, 200);
     assert.equal(res.body.user.id, owner.userId);
+  });
+
+  test("using the app renews the session cookie, once a day at most", async () => {
+    // The token alone: with the cached copy, the database is not asked at all.
+    const cookie = owner.cookie.split("; ").find((c) => c.includes("session_token="))!;
+    const me = () => app.request("/api/me", { headers: { origin: ORIGIN, cookie } });
+    assert.deepEqual((await me()).headers.getSetCookie(), [], "a new session is left alone");
+
+    const inTenDays = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+    await db.update(sessions).set({ expiresAt: inTenDays }).where(eq(sessions.userId, owner.userId));
+    const renewed = (await me()).headers.getSetCookie();
+    assert.equal(renewed.length, 1);
+    assert.ok(renewed[0]!.startsWith(cookie.split("=")[0]!));
+    assert.match(renewed[0]!, /Max-Age=2592000/i);
+    assert.deepEqual((await me()).headers.getSetCookie(), []);
   });
 });
 
