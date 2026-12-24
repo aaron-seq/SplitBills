@@ -35,6 +35,20 @@ export const auth = betterAuth({
     requireEmailVerification: false,
   },
 
+  rateLimit: {
+    // Better Auth's own default depends on NODE_ENV. Limiting sign-in attempts is
+    // not something a self-hoster should have to know to switch on.
+    // ponytail: counted per address in this process's memory, so a restart resets
+    // it and two API processes count separately. When someone runs more than one,
+    // give Better Auth a shared store (`rateLimit.storage`).
+    enabled: true,
+  },
+
+  advanced: {
+    // Pairs with lib/client-address.ts, which decides what the header may say.
+    ipAddress: { trustedProxies: env.TRUSTED_PROXIES },
+  },
+
   socialProviders: {
     ...(features.googleAuth && {
       google: {

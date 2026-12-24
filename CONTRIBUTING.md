@@ -25,8 +25,8 @@ pnpm test:integration
 ```
 
 The runner creates a random `splitbills_test_*` database, applies the checked-in
-migration, runs `integration.test.ts` and `http.test.ts` through the real
-Better Auth and Hono stack, and drops only that database. It never migrates,
+migration, runs `integration.test.ts`, `http.test.ts` and `rate-limit.test.ts`
+through the real Better Auth and Hono stack, and drops only that database. It never migrates,
 truncates or drops the database you supply. Do not paste connection values,
 cookies or credentials into issues or PRs.
 

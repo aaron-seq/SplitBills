@@ -1,3 +1,4 @@
+import type { HttpBindings } from "@hono/node-server";
 import type { Context, MiddlewareHandler } from "hono";
 
 import { auth } from "../auth.ts";
@@ -10,6 +11,8 @@ export interface SessionUser {
 }
 
 export type AppEnv = {
+  /** The Node request behind this one; missing when a test calls the app without a server. */
+  Bindings: Partial<HttpBindings>;
   Variables: {
     user: SessionUser | null;
   };

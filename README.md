@@ -269,6 +269,38 @@ password in `DATABASE_URL`, both in `.env` and in your terminal before
 `pnpm db:push`. The API refuses to start with a missing secret or the
 placeholder that earlier versions of `.env.example` shipped.
 
+Sign-in and sign-up are limited to three attempts per ten seconds from one
+address, whatever `NODE_ENV` is. If anything sits in front of the API, tell it
+where to find the visitor's address, or everyone shares one limit and one person
+can use it up for all:
+
+| In front of the API | Set |
+| ------------------- | --- |
+| Nothing | Neither setting |
+| Your own proxy (nginx, Caddy) | `TRUSTED_PROXIES` to the proxy's address or range, e.g. `127.0.0.1,::1` when it runs on the same machine. With several in a row, list them all |
+| Railway | `CLIENT_IP_HEADER=x-real-ip` |
+| Fly.io | `CLIENT_IP_HEADER=fly-client-ip` |
+
+Your own proxy has to add the visitor's address to `X-Forwarded-For`. nginx does
+that only when told to, so this line is needed beside `proxy_pass`:
+
+```nginx
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
+List only proxies in `TRUSTED_PROXIES`, not a network your visitors are on. Use
+`CLIENT_IP_HEADER` only where the host always overwrites that header and the API
+cannot be reached any other way, because it is believed on every request. The two
+hosts above are listed from their documentation, not tested. With a CDN in front
+of them, that header holds the CDN's address instead of the visitor's.
+
+This slows guessing down; it does not stop it. It counts per address (per /64 for
+IPv6), not per account, so someone with many addresses gets that many limits. It
+is kept in memory, so it resets on restart and each API process counts on its
+own. People behind one shared address share its three attempts. The other
+`/api/auth` routes allow a hundred requests per ten seconds, and the group,
+expense and settlement routes have no limit yet.
+
 For a hosted deployment: web on Vercel, API on any Node 22 host
 and PostgreSQL with pgvector on a service such as Neon is the intended setup.
 It has not been tested end to end yet. Going by the code, you will need:
