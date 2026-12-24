@@ -531,6 +531,19 @@ describe("idempotent create", () => {
     assert.equal(renamed.status, 409);
   });
 
+  test("reusing a key with different notes is 409, and the same notes replay", async () => {
+    for (const create of [
+      (extra: object) => createExpense(owner.cookie, groupA, ownerSeatA, extra),
+      (extra: object) => recordSettlement(owner.cookie, groupA, extra),
+    ]) {
+      const idempotencyKey = randomUUID();
+      assert.equal((await create({ idempotencyKey, notes: "cash" })).status, 201);
+      assert.equal((await create({ idempotencyKey, notes: "cash" })).status, 201);
+      assert.equal((await create({ idempotencyKey, notes: "card" })).status, 409);
+      assert.equal((await create({ idempotencyKey })).status, 409);
+    }
+  });
+
   test("a replay that names one payer twice is 422, not a match", async () => {
     const key = randomUUID();
     const first = await createExpense(owner.cookie, groupA, ownerSeatA, {
