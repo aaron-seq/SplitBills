@@ -22,6 +22,7 @@ import {
   recordSettlement,
   type GroupDetail,
 } from "../../../lib/api";
+import { newId } from "../../../lib/new-id";
 
 const addMemberKey = (groupId: string) => ["addGroupMember", groupId];
 const deleteExpenseKey = (groupId: string) => ["deleteExpense", groupId];
@@ -52,7 +53,7 @@ function useRetrySafePost<T>(
   return useMutation({
     mutationFn: (body: object) => {
       const request = JSON.stringify(body);
-      const idempotencyKey = keys.current.get(request) ?? crypto.randomUUID();
+      const idempotencyKey = keys.current.get(request) ?? newId();
       keys.current.set(request, idempotencyKey);
       return post({ ...body, idempotencyKey });
     },
