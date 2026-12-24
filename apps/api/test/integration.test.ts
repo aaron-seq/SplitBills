@@ -1552,6 +1552,36 @@ test(
           assert.deepEqual(after.transfers, []);
         },
       );
+
+      // Without its listeners the pool turns a lost connection into an uncaught
+      // exception, which fails this test. Do not listen for "error" in here.
+      await t.test(
+        "the API outlives a dropped database connection, idle or in use",
+        async () => {
+          await Promise.all([
+            pool.query("SELECT pg_sleep(0.05)"),
+            pool.query("SELECT pg_sleep(0.05)"),
+          ]);
+          assert.ok(pool.idleCount >= 2, "needs an idle connection to drop");
+          await pool.query(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()",
+          );
+          for (let i = 0; pool.totalCount > 1 && i < 100; i++) await delay(20);
+          assert.equal(pool.totalCount, 1, "the pool forgets the lost ones");
+
+          const held = await pool.connect();
+          try {
+            const { rows } = await held.query("SELECT pg_backend_pid() AS pid");
+            await pool.query("SELECT pg_terminate_backend($1)", [rows[0].pid]);
+            await delay(50);
+            await assert.rejects(held.query("SELECT 1"));
+          } finally {
+            held.release(true);
+          }
+
+          await expectStatus(await request("/groups", alice!.cookie), 200);
+        },
+      );
     } finally {
       await pool.end();
     }
