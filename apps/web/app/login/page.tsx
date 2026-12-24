@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -8,6 +9,7 @@ import { signIn, signUp } from "../../lib/auth-client";
 
 export default function LoginPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -20,18 +22,26 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
 
-    const result =
-      mode === "signin"
-        ? await signIn.email({ email, password })
-        : await signUp.email({ email, password, name });
+    try {
+      const result =
+        mode === "signin"
+          ? await signIn.email({ email, password })
+          : await signUp.email({ email, password, name });
 
-    setBusy(false);
-
-    if (result.error) {
-      // Say what went wrong and what to do about it, in the app's voice.
-      setError(result.error.message ?? "That didn't work. Check your details and try again.");
+      if (result.error) {
+        // Say what went wrong and what to do about it, in the app's voice.
+        setError(result.error.message ?? "That didn't work. Check your details and try again.");
+        return;
+      }
+    } catch {
+      setError("Can't reach the server. Check your connection and try again.");
       return;
+    } finally {
+      setBusy(false);
     }
+
+    // Signing in starts with an empty cache.
+    queryClient.clear();
     router.push("/groups");
   }
 
