@@ -84,6 +84,9 @@ let groupB: string;
 let ownerSeatA: string;
 let placeholderA: string;
 let ownerSeatB: string;
+/** A group of its own for values at the edge of what fits, so no other test sees them. */
+let limitsGroup: string;
+let limitsOwner: string;
 
 async function createExpense(cookie: string, groupId: string, payer: string, extra: object = {}) {
   return call("POST", `/api/groups/${groupId}/expenses`, cookie, {
@@ -119,6 +122,11 @@ before(async () => {
   placeholderA = detailA.body.members.find((m: any) => m.placeholder).id;
   const detailB = await call("GET", `/api/groups/${groupB}`, outsider.cookie);
   ownerSeatB = detailB.body.members[0].id;
+
+  const limits = await call("POST", "/api/groups", owner.cookie, { name: "Limits" });
+  limitsGroup = limits.body.group.id;
+  const detailLimits = await call("GET", `/api/groups/${limitsGroup}`, owner.cookie);
+  limitsOwner = detailLimits.body.members[0].id;
 
   await addSeat(groupA, viewer.userId, "VIEWER");
   await addSeat(groupA, member.userId, "MEMBER");
@@ -314,6 +322,87 @@ describe("input errors are 4xx, not 500", () => {
     assert.equal(ok.status, 201);
     const settle = await recordSettlement(owner.cookie, groupA, { settledAt: "+200000-01-01T00:00:00Z" });
     assert.equal(settle.status, 422);
+  });
+
+  test("a date outside the years 0100 to 9999 in UTC is 422", async () => {
+    for (const date of [
+      "0000-06-01T00:00:00Z",
+      "0026-12-22T00:00:00Z", // a two-digit year would come back as another date
+      "0100-01-01T00:00:00+01:00", // still year 0099 in UTC
+      "9999-12-31T23:59:59-23:59", // already year 10000 in UTC
+    ]) {
+      const expense = await createExpense(owner.cookie, groupA, ownerSeatA, { spentAt: date });
+      assert.equal(expense.status, 422, `spentAt ${date}`);
+      const settle = await recordSettlement(owner.cookie, groupA, { settledAt: date });
+      assert.equal(settle.status, 422, `settledAt ${date}`);
+    }
+    for (const date of ["0100-01-01T00:00:00.000Z", "9999-12-31T23:59:59.999Z"]) {
+      const expense = await createExpense(owner.cookie, limitsGroup, limitsOwner, { spentAt: date });
+      assert.equal(expense.status, 201, `spentAt ${date}`);
+      assert.equal(expense.body.expense.spentAt, date);
+    }
+  });
+
+  test("a null character is 422 in every text field", async () => {
+    const nul = "a\u0000b";
+    const attempts: [string, Promise<Res>][] = [
+      ["expense description", createExpense(owner.cookie, groupA, ownerSeatA, { description: nul })],
+      ["expense notes", createExpense(owner.cookie, groupA, ownerSeatA, { notes: nul })],
+      ["settlement method", recordSettlement(owner.cookie, groupA, { method: nul })],
+      ["settlement notes", recordSettlement(owner.cookie, groupA, { notes: nul })],
+      ["group name", call("POST", "/api/groups", owner.cookie, { name: nul })],
+      ["group description", call("POST", "/api/groups", owner.cookie, { name: "x", description: nul })],
+      ["group seat", call("POST", "/api/groups", owner.cookie, { name: "x", members: [{ displayName: nul }] })],
+      ["member name", call("POST", `/api/groups/${groupA}/members`, owner.cookie, { displayName: nul })],
+    ];
+    for (const [field, attempt] of attempts) {
+      const res = await attempt;
+      assert.equal(res.status, 422, field);
+      assert.equal(res.body.error, "Validation failed", field);
+    }
+    const others = await createExpense(owner.cookie, groupA, ownerSeatA, {
+      description: "Café 🍕\t\u0001",
+      notes: "two\nlines",
+    });
+    assert.equal(others.status, 201);
+    assert.equal(others.body.expense.description, "Café 🍕\t\u0001");
+  });
+
+  test("bad profile fields and tokens are 4xx on the auth routes too", async () => {
+    const nul = "a\u0000b";
+    const attempts: [string, object][] = [
+      ["update-user", { name: nul }],
+      ["update-user", { name: null }],
+      ["update-user", { image: nul }],
+      ["update-user", { image: [nul] }],
+      ["update-user", { locale: nul }],
+      ["update-user", { timezone: nul }],
+      ["update-user", { defaultCurrency: "USDX" }],
+      ["update-user", { defaultCurrency: null }],
+      ["update-user", { locale: [nul] }],
+      ["update-user", { timezone: [nul] }],
+      ["revoke-session", { token: nul }],
+      ["reset-password", { token: nul, newPassword: "correct-horse-battery-staple" }],
+      ["reset-password?token=%00", { newPassword: "correct-horse-battery-staple" }],
+    ];
+    for (const [route, body] of attempts) {
+      const res = await call("POST", `/api/auth/${route}`, owner.cookie, body);
+      const label = `${route} ${JSON.stringify(body)}`;
+      assert.ok(res.status >= 400 && res.status < 500, `${label} answered ${res.status}`);
+    }
+    const ok = await call("POST", "/api/auth/update-user", owner.cookie, {
+      name: "Zoë",
+      defaultCurrency: "EUR",
+      locale: "fr",
+    });
+    assert.equal(ok.status, 200);
+
+    // Passwords are hashed, never stored as text, so theirs is not refused.
+    const password = await call("POST", "/api/auth/sign-in/email", undefined, {
+      email: "nobody@example.test",
+      password: nul,
+    });
+    assert.equal(password.status, 401);
   });
 
   test("deleting with a malformed id is 404", async () => {

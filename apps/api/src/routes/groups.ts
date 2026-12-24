@@ -16,14 +16,14 @@ import { requireMembership } from "../lib/access.ts";
 import { notFound } from "../lib/errors.ts";
 import { money } from "../lib/json.ts";
 import { currentUser, type AppEnv } from "../lib/session.ts";
-import { validate } from "../lib/validate.ts";
+import { text, validate } from "../lib/validate.ts";
 import { computeGroupBalances } from "../services/ledger.ts";
 
 const currencyCode = z.string().length(3).regex(/^[A-Za-z]{3}$/).transform((s) => s.toUpperCase());
 
 const createGroupSchema = z.object({
-  name: z.string().min(1).max(120),
-  description: z.string().max(2000).optional(),
+  name: text(1, 120),
+  description: text(0, 2000).optional(),
   type: z
     .enum(["TRIP", "APARTMENT", "COUPLE", "FAMILY", "OFFICE", "PROJECT", "OTHER"])
     .default("OTHER"),
@@ -34,7 +34,7 @@ const createGroupSchema = z.object({
    * placeholder you can split with before they ever sign up.
    */
   members: z
-    .array(z.object({ displayName: z.string().min(1).max(120), email: z.string().email().optional() }))
+    .array(z.object({ displayName: text(1, 120), email: z.string().email().optional() }))
     .max(100)
     .default([]),
 });
@@ -183,7 +183,7 @@ export const groupRoutes = new Hono<AppEnv>()
     validate(
       "json",
       z.object({
-        displayName: z.string().min(1).max(120),
+        displayName: text(1, 120),
         email: z.string().email().optional(),
       }),
     ),
