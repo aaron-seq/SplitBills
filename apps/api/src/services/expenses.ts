@@ -194,6 +194,7 @@ async function findByIdempotencyKey(groupId: string, key: string, input: CreateE
     row.amount === input.amount &&
     row.currency === input.currency.toUpperCase() &&
     row.description === input.description &&
+    row.notes === (input.notes ?? null) &&
     row.splitMethod === input.splitMethod &&
     (row.categoryId ?? null) === (input.categoryId ?? null) &&
     (input.spentAt === undefined || row.spentAt.getTime() === input.spentAt.getTime()) &&
