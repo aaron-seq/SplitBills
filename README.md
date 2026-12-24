@@ -195,9 +195,9 @@ See the [paging notes](docs/engineering-evidence.md#pagination-and-balance-reads
 
 ```mermaid
 flowchart LR
-    web["apps/web<br/>Next.js 16, React 19"] -->|"HTTP + session cookie"| api["apps/api<br/>Hono, Better Auth"]
-    api --> core["packages/core<br/>money, splits, balances"]
-    api --> db["packages/db<br/>Drizzle schema and client"]
+    web["apps/web<br/>Next.js 16<br/>React 19"] -->|"HTTP + session cookie"| api["apps/api<br/>Hono<br/>Better Auth"]
+    api --> core["packages/core<br/>money, splits<br/>and balances"]
+    api --> db["packages/db<br/>Drizzle schema<br/>and client"]
     db --> pg[("PostgreSQL 17<br/>+ pgvector")]
 ```
 
