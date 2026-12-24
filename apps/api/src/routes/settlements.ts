@@ -104,6 +104,7 @@ export const settlementRoutes = new Hono<AppEnv>()
         existing.fromMemberId === body.fromMemberId &&
         existing.toMemberId === body.toMemberId &&
         (existing.method ?? null) === (body.method ?? null) &&
+        existing.notes === (body.notes ?? null) &&
         (body.settledAt === undefined || existing.settledAt.getTime() === body.settledAt.getTime());
       if (!sameRequest) {
         throw conflict("This idempotency key was already used for a different settlement");
