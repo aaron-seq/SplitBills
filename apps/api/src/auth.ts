@@ -42,6 +42,8 @@ export const auth = betterAuth({
     // it and two API processes count separately. When someone runs more than one,
     // give Better Auth a shared store (`rateLimit.storage`).
     enabled: true,
+    // The same limit as signing in.
+    customRules: { "/verify-password": { window: 10, max: 3 } },
   },
 
   advanced: {
