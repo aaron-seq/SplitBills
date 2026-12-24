@@ -50,8 +50,9 @@ export function createApp() {
   );
 
   // Better Auth owns every /api/auth/* path: sign-in, callbacks, sessions.
+  // None of its own paths is long.
   app.on(["GET", "POST"], "/api/auth/*", (c) =>
-    auth.handler(withClientAddress(c.req.raw, c.env)),
+    c.req.path.length > 256 ? c.notFound() : auth.handler(withClientAddress(c.req.raw, c.env)),
   );
 
   app.use("/api/*", withSession);

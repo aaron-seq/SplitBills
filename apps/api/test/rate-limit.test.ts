@@ -151,6 +151,28 @@ describe("reached directly, two visitors", () => {
   });
 });
 
+describe("the other auth routes", () => {
+  const app = createApp();
+
+  test("verify-password has the same limit as signing in", async () => {
+    const send = from(app, "198.51.100.6");
+    const signedIn = await send("/api/auth/sign-in/email", { email, password: PASSWORD });
+    const cookie = signedIn.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+    const statuses: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      statuses.push((await send("/api/auth/verify-password", { password: `wrong-password-${i}` }, { cookie })).status);
+    }
+    assert.deepEqual(statuses, [400, 400, 400, 429, 429]);
+  });
+
+  test("a very long path is refused", async () => {
+    const send = from(app, "198.51.100.7");
+    for (let i = 0; i <= 100; i++) {
+      assert.equal((await send(`/api/auth/${"a".repeat(300)}`, {})).status, 404);
+    }
+  });
+});
+
 describe("behind a proxy named in TRUSTED_PROXIES", () => {
   // 127.0.0.1 is the proxy; 10.0.0.0/8 is a second one in front of it.
   const { send } = server({ TRUSTED_PROXIES: "127.0.0.1, 10.0.0.0/8" });
