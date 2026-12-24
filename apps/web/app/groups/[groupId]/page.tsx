@@ -86,7 +86,14 @@ export default function GroupPage({ params }: { params: Promise<{ groupId: strin
     getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
   const expenseRows = expenses.data?.pages.flatMap((page) => page.expenses) ?? [];
-  const balances = useQuery({ queryKey: ["balances", groupId], queryFn: () => getBalances(groupId) });
+  const balances = useQuery({
+    queryKey: ["balances", groupId],
+    queryFn: () => getBalances(groupId),
+    // Someone may have recorded a payment since this tab was last looked at, and
+    // Record would store it a second time. "always", because the default skips
+    // balances that are under 30 seconds old.
+    refetchOnWindowFocus: "always",
+  });
   const addingMember = useIsMutating({ mutationKey: addMemberKey(groupId), exact: true }) > 0;
 
   // Returned so a mutation stays pending until the lists reload; otherwise its
