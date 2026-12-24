@@ -79,8 +79,9 @@ A $10.00 dinner for three, start to finish:
    the person who paid. Leave everyone ticked under **Shared by**, then choose
    **Add**.
 3. **Balances** now shows that you are owed 6.66, and that Ana and Ben each owe
-   3.33. Your own share is 3.34: the odd cent goes to the first person listed.
-4. **Settle up** suggests two payments of 3.33, both to you. After someone has
+   3.33. One of the three shares is a cent higher, because $10.00 does not divide
+   by three. It is normally yours; if it is Ana's or Ben's, you are owed 6.67.
+4. **Settle up** suggests two payments, both to you. After someone has
    paid you outside SplitBills, choose **Record** next to their payment. Once
    both are recorded, **Balances** says "Everyone's square."
 
