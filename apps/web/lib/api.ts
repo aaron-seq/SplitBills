@@ -129,7 +129,10 @@ export const addGroupMember = (groupId: string, displayName: string) =>
   });
 
 export const createExpense = (groupId: string, body: unknown) =>
-  api(`/groups/${groupId}/expenses`, { method: "POST", body: JSON.stringify(body) });
+  api<{ expense: { id: string } }>(`/groups/${groupId}/expenses`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 
 export const deleteExpense = (groupId: string, expenseId: string) =>
   api<{ deleted: true }>(`/groups/${groupId}/expenses/${expenseId}`, { method: "DELETE" });
