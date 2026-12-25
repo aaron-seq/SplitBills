@@ -431,3 +431,39 @@ test("end to end: a trip settles to zero", () => {
 function SplitOrMoney(err: unknown): boolean {
   return err instanceof MoneyError || err instanceof SplitError;
 }
+test("ADJUSTMENT split rejects adjustments exceeding the total", () => {
+  assert.throws(
+    () =>
+      computeSplit(10000n, "ADJUSTMENT", [
+        { userId: "a", adjustment: 15000n },
+        { userId: "b", adjustment: 0n },
+        { userId: "c", adjustment: 0n },
+      ]),
+    SplitError,
+  );
+});
+
+test("ADJUSTMENT refund rejects adjustments exceeding the refund total", () => {
+  assert.throws(
+    () =>
+      computeSplit(-10000n, "ADJUSTMENT", [
+        { userId: "a", adjustment: -15000n },
+        { userId: "b", adjustment: 0n },
+        { userId: "c", adjustment: 0n },
+      ]),
+    SplitError,
+  );
+});
+
+test("ADJUSTMENT split allows adjustments equal to the total", () => {
+  const result = computeSplit(10000n, "ADJUSTMENT", [
+    { userId: "a", adjustment: 10000n },
+    { userId: "b", adjustment: 0n },
+    { userId: "c", adjustment: 0n },
+  ]);
+  assert.deepEqual(
+    result.map((r) => r.amount),
+    [10000n, 0n, 0n],
+  );
+  assert.equal(sum(result), 10000n);
+});
