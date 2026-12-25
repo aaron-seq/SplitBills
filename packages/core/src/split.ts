@@ -114,6 +114,14 @@ function splitAmounts(
       // Everyone pays their adjustment, the rest is split equally.
       const adjustments = participants.map((p) => p.adjustment ?? 0n);
       const adjustmentTotal = adjustments.reduce((a, b) => a + b, 0n);
+      if (
+        (adjustmentTotal > 0n && total >= 0n && adjustmentTotal > total) ||
+        (adjustmentTotal < 0n && total <= 0n && adjustmentTotal < total)
+      ) {
+        throw new SplitError(
+          `ADJUSTMENT adjustments sum to ${adjustmentTotal}, which exceeds the total ${total}`,
+        );
+      }
       const remainder = total - adjustmentTotal;
       const equal = allocate(remainder, participants.map(() => 1n));
       return adjustments.map((adj, i) => adj + equal[i]!);
