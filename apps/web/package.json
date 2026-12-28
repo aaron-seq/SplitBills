@@ -11,6 +11,7 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@splitbills/core": "workspace:*",
     "@tanstack/react-query": "^5.79.0",
     "better-auth": "^1.7.31",
     "next": "^16.5.3",

@@ -7,6 +7,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { balancesAsText } from "@splitbills/core";
 import Link from "next/link";
 import { use, useRef, useState } from "react";
 
@@ -203,6 +204,13 @@ export default function GroupPage({ params }: { params: Promise<{ groupId: strin
               </div>
             ))}
           </div>
+          <CopyAsTextButton
+            text={balancesAsText(
+              group.data?.group.name ?? "Group",
+              balances.data.balances,
+              balances.data.transfers,
+            )}
+          />
           {settle.error && (
             <p role="alert" className="text-(--color-debit) mt-2 text-sm">
               Could not record the payment. {settle.error.message}
@@ -298,6 +306,52 @@ export default function GroupPage({ params }: { params: Promise<{ groupId: strin
         )}
       </section>
     </main>
+  );
+}
+
+/**
+ * Copies the settle-up plan as plain text for pasting into any chat, for
+ * members who will never sign up. If the clipboard API refuses (permissions,
+ * non-secure context), the text is shown in a selectable box instead of
+ * failing silently.
+ */
+function CopyAsTextButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const [fallback, setFallback] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setFallback(null);
+      setCopied(true);
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+      setFallback(text);
+    }
+  }
+
+  return (
+    <div className="mt-3">
+      <button
+        onClick={() => void copy()}
+        className="border-(--color-line-bright) hover:border-(--color-brass) hover:text-(--color-brass) rounded-(--radius-sm) border px-2 py-1 text-xs transition-colors"
+      >
+        {copied ? "Copied" : "Copy as text"}
+      </button>
+      {fallback !== null && (
+        <textarea
+          readOnly
+          value={fallback}
+          rows={fallback.split("\n").length}
+          onFocus={(e) => e.currentTarget.select()}
+          aria-label="Balances as text"
+          className="border-(--color-line) bg-(--color-surface) mt-2 w-full rounded-(--radius-sm) border px-2 py-1 text-xs"
+        />
+      )}
+    </div>
   );
 }
 
